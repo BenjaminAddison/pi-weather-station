@@ -124,6 +124,8 @@ class HostEnv:
     driver_installer: Callable[[Path], host_driver.InstallResult] | None = None
     #: start a host login; default host_ts.start_login (really runs `tailscale up`)
     host_login: Callable[[host_ts.HostTailscale], host_ts.LoginStart] | None = None
+    #: starts the Tailscale tray app; default host_ts.launch_gui (really starts it)
+    tailscale_launcher: Callable[[str], Any] | None = None
     sleep: Callable[[float], None] | None = None  # None: cancel-aware wait
     path_exists: Callable[[str], bool] = os.path.isfile
     clock: Callable[[], float] = time.monotonic
@@ -146,6 +148,19 @@ class HostEnv:
     def tailscale_gui(self) -> str | None:
         """The Windows Tailscale tray app, if it's installed."""
         return host_ts.gui_path(exists=self.path_exists, platform=self.platform)
+
+    def ensure_tailscale(self, wait_s: float = 30.0) -> str:
+        """Start Tailscale on this PC if it isn't on (see host_ts.ensure_running)."""
+        assert self.tailscale is not None
+        return host_ts.ensure_running(
+            self.tailscale,
+            gui=self.tailscale_gui(),
+            is_gui_running=lambda: host_ts.gui_running(self.runner, self.platform),
+            launch=self.tailscale_launcher or host_ts.launch_gui,
+            wait_s=wait_s,
+            sleep=self.sleep or time.sleep,
+            clock=self.clock,
+        )
 
     def verify_ssh(self, host: str, private_key: bytes, **kw: Any) -> CheckResult:
         fn = self.ssh_verifier or verify_ssh_login

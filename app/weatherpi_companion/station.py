@@ -4,6 +4,7 @@ fetch its status, explain why it's offline, and build the AI help pack.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -29,6 +30,10 @@ from .host import usb as host_usb
 from .secrets import StationProfile, StationSecrets, StationStore
 
 PROBE_TIMEOUT = 4.0
+#: how often the home screen may try to start Tailscale on this PC (seconds)
+TAILSCALE_START_EVERY = 120.0
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -185,6 +190,9 @@ class StationMonitor:
         self._secrets: StationSecrets | None = None
         #: saved WiFi networks (D28); never removes the one in use (it may carry the link)
         self.wifi = SavedNetworks(self._require_client, allow_forget_in_use=False)
+        self._ts_tried_at: float | None = None
+        #: last result of ensure_tailscale(), for tests and the log
+        self.tailscale_start: str | None = None
 
     @property
     def profile(self) -> StationProfile:
@@ -212,7 +220,30 @@ class StationMonitor:
             self.conn.client.close()
             self.conn = None
 
+    def ensure_tailscale(self) -> str | None:
+        """Start Tailscale on this PC if it didn't start by itself (it sometimes doesn't
+        with Windows). Only when we aren't already talking to the Pi over Tailscale, and at
+        most every TAILSCALE_START_EVERY seconds. None when it wasn't checked."""
+        if self.conn is not None and self.conn.via != "usb":
+            return None
+        now = self.env.clock()
+        if self._ts_tried_at is not None and now - self._ts_tried_at < TAILSCALE_START_EVERY:
+            return None
+        self._ts_tried_at = now
+        try:
+            result = self.env.ensure_tailscale()
+        except Exception as exc:  # noqa: BLE001  # never let this break the home screen
+            log.warning("couldn't start Tailscale on this computer: %s", exc)
+            return None
+        self.tailscale_start = result
+        if result in ("started", "not_started"):
+            log.info("Tailscale on this computer wasn't on; tried to start it: %s", result)
+        if result == "started" and self.conn is not None:
+            self.drop()  # on USB: reconnect, now preferring Tailscale
+        return result
+
     def refresh(self) -> StationStatus:
+        self.ensure_tailscale()
         for attempt in range(2):
             client = self.client()
             if client is None:

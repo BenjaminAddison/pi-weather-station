@@ -64,6 +64,15 @@ def gui_path(exists: Callable[[str], bool] = os.path.isfile,
     return None
 
 
+def launch_gui(path: str) -> None:
+    """Start the Windows tray app, detached so it outlives the Companion."""
+    if sys.platform == "win32":
+        os.startfile(path)  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen([path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def gui_running(runner: Runner = run_command, platform: str = sys.platform) -> bool | None:
     """Is the Windows tray app running? None if we can't tell (or not Windows).
 
@@ -229,6 +238,10 @@ class HostTailscale:
         res = self._run("ping", "--c", "1", "--until-direct=false",
                         f"--timeout={timeout_s}s", target, timeout=timeout_s + 10)
         return parse_ping(res)
+
+    def up(self, timeout_s: int = 20) -> CommandResult:
+        """``tailscale up`` and wait for it: reconnects a logged-in but ``Stopped`` host."""
+        return self._run("up", f"--timeout={timeout_s}s", timeout=timeout_s + 10)
 
     def up_args(self, timeout_s: int) -> list[str]:
         cli = self.cli
@@ -397,3 +410,54 @@ def start_login(
                 return LoginStart(False, st.auth_url, proc)
         sleep(poll_s)
     return LoginStart(False, found[0] if found else None, proc)
+
+
+# --------------------------------------------------------------------------- start (home screen)
+
+
+def ensure_running(
+    ts: HostTailscale,
+    *,
+    gui: str | None = None,
+    is_gui_running: Callable[[], bool | None] = lambda: None,
+    launch: Callable[[str], Any] = launch_gui,
+    wait_s: float = 30.0,
+    poll_s: float = 2.0,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> str:
+    """Make sure Tailscale is on on this PC, starting it if it didn't start by itself.
+
+    Used by the home screen after setup (Tailscale sometimes doesn't start with Windows).
+    Never signs in: a signed-out host is left for the owner (the offline diagnosis says so).
+    Returns ``not_installed`` | ``running`` | ``needs_login`` | ``started`` (we started it
+    and it's now Running) | ``not_started`` (still not Running after ``wait_s``).
+    """
+    if not ts.installed():
+        return "not_installed"
+    try:
+        st: HostTailscaleStatus | None = ts.status()
+    except TailscaleError:
+        st = None  # the backend isn't answering
+    if st is not None and st.running:
+        return "running"
+    if st is not None and st.needs_login:
+        return "needs_login"
+    if st is not None and st.backend_state == "Stopped":
+        ts.up()  # logged in but switched off: reconnect
+    elif gui and is_gui_running() is not True:
+        # NoState / no backend: on Windows the tray app is what starts it
+        launch(gui)
+    deadline = clock() + wait_s
+    while True:
+        try:
+            st = ts.status()
+        except TailscaleError:
+            st = None
+        if st is not None and st.running:
+            return "started"
+        if st is not None and st.needs_login:
+            return "needs_login"
+        if clock() >= deadline:
+            return "not_started"
+        sleep(poll_s)

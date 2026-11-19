@@ -16,7 +16,7 @@ from weatherpi_companion.host import usb as host_usb
 from weatherpi_companion.host.runner import CommandResult
 from weatherpi_companion.secrets import StationProfile, StationSecrets
 
-from .fakes import FakeAgent, FakeRunner, host_status_json
+from .fakes import HOST_STATUS_NOSTATE, FakeAgent, FakeClock, FakeRunner, host_status_json
 
 CLI = r"C:\Program Files\Tailscale\tailscale.exe"
 
@@ -49,6 +49,11 @@ def setup_station(app_data, agent: FakeAgent, *, broken=(), host_json=None,
                   usb_detect=lambda: host_usb.UsbDetection(usb_state),
                   driver_status=lambda: drv.DriverStatus(drv.DriverState.OK, False),
                   sleep=lambda s: None)
+    # never start the real Tailscale app; time passes only when the code "sleeps"
+    env.launched = []
+    env.tailscale_launcher = env.launched.append
+    clock = FakeClock()
+    env.clock, env.sleep = clock, clock.sleep
     return station.StationMonitor(store, env), secrets
 
 
@@ -208,3 +213,104 @@ def test_maintenance_switch_drops_the_connection(app_data):
     assert mon.conn is None  # the Pi restarts: reconnect next time
     # already on: no reboot
     assert not mon.set_maintenance(True).rebooting
+
+
+# --------------------------------------------------------------------------- start Tailscale
+
+
+GUI = ts.WINDOWS_GUI
+
+
+def _host_states(mon, *states: str) -> None:
+    """Host Tailscale answers with ``states`` in turn (the last one repeats)."""
+    seq = list(states)
+
+    def status(_a):
+        state = seq.pop(0) if len(seq) > 1 else seq[0]
+        if state == "down":
+            return CommandResult(1, "", "failed to connect to local tailscaled")
+        if state == "NoState":
+            return CommandResult(1, HOST_STATUS_NOSTATE)
+        return CommandResult(0, host_status_json(state))
+
+    mon.env.runner.rules.insert(0, ("status --json", status))
+    mon.env.path_exists = lambda p: p == GUI
+
+
+def test_running_tailscale_is_left_alone(app_data):
+    mon, _ = setup_station(app_data, FakeAgent())
+    assert mon.refresh().via == "tailscale"
+    assert mon.tailscale_start == "running"
+    assert mon.env.launched == [] and not mon.env.runner.ran(" up --timeout=")
+
+
+def test_home_starts_the_tailscale_app_when_it_did_not_start(app_data):
+    mon, _ = setup_station(app_data, FakeAgent())
+    _host_states(mon, "NoState", "NoState", "Running")
+    mon.env.runner.on("tasklist", "INFO: No tasks are running which match the criteria.")
+    st = mon.refresh()
+    assert mon.env.launched == [GUI]
+    assert mon.tailscale_start == "started"
+    assert st.online and st.via == "tailscale"
+
+
+def test_home_starts_tailscale_when_its_backend_is_down(app_data):
+    mon, _ = setup_station(app_data, FakeAgent())
+    _host_states(mon, "down", "Running")
+    mon.env.runner.on("tasklist", "")
+    mon.refresh()
+    assert mon.env.launched == [GUI] and mon.tailscale_start == "started"
+
+
+def test_home_does_not_relaunch_a_running_tray_app(app_data):
+    mon, _ = setup_station(app_data, FakeAgent())
+    _host_states(mon, "NoState", "Running")
+    mon.env.runner.on("tasklist", '"tailscale-ipn.exe","1234","Console","1","40,000 K"')
+    mon.refresh()
+    assert mon.env.launched == [] and mon.tailscale_start == "started"
+
+
+def test_home_reconnects_stopped_tailscale(app_data):
+    mon, _ = setup_station(app_data, FakeAgent())
+    _host_states(mon, "Stopped", "Running")
+    mon.env.runner.on(" up --timeout=", "")
+    mon.refresh()
+    assert mon.env.runner.ran(" up --timeout=20s")
+    assert mon.env.launched == [] and mon.tailscale_start == "started"
+
+
+def test_home_never_signs_in_by_itself(app_data):
+    mon, _ = setup_station(app_data, FakeAgent(), broken={"weatherpi.example.ts.net",
+                                                          "100.94.2.31", "usb"})
+    _host_states(mon, "NeedsLogin")
+    st = mon.refresh()
+    assert mon.tailscale_start == "needs_login"
+    assert mon.env.launched == [] and not mon.env.runner.ran(" up --timeout=")
+    assert st.diagnosis[0].code == "host_tailscale_off"
+
+
+def test_tailscale_start_gives_up_and_waits_before_trying_again(app_data):
+    mon, _ = setup_station(app_data, FakeAgent(), broken={"weatherpi.example.ts.net",
+                                                          "100.94.2.31", "usb"})
+    _host_states(mon, "NoState")
+    mon.env.runner.on("tasklist", "")
+    assert not mon.refresh().online
+    assert mon.tailscale_start == "not_started" and mon.env.launched == [GUI]
+    mon.refresh()  # 30 s later: too soon to try again
+    assert mon.env.launched == [GUI]
+    mon.env.clock.sleep(station.TAILSCALE_START_EVERY)
+    mon.refresh()
+    assert mon.env.launched == [GUI, GUI]
+
+
+def test_tailscale_coming_up_moves_a_usb_connection_over(app_data):
+    broken = {"weatherpi.example.ts.net", "100.94.2.31"}
+    mon, _ = setup_station(app_data, FakeAgent(), broken=broken)
+    _host_states(mon, "Running")
+    assert mon.refresh().via == "usb"
+    # Tailscale was switched off on this PC; once it's back the Pi answers over it
+    broken.clear()
+    _host_states(mon, "Stopped", "Running")
+    mon.env.runner.on(" up --timeout=", "")
+    mon.env.clock.sleep(station.TAILSCALE_START_EVERY)
+    assert mon.refresh().via == "tailscale"

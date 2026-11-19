@@ -133,3 +133,9 @@ scripts from the internet.
   and the gauge cable connection.
 - **Dashboard not loading:** both devices must be signed in to Tailscale with the **same
   account**; `tailscale serve status` on the Pi should show port 8080.
+- **Tailscale off on the owner's computer:** it sometimes doesn't start with Windows. The
+  app's home screen starts it by itself when it can't reach the station over Tailscale (at
+  most every 2 minutes): the tray app `tailscale-ipn.exe` if it isn't running, or
+  `tailscale up` if Tailscale is switched off. It never signs in for the owner; a
+  signed-out computer needs them to sign in from the Tailscale icon near the clock. The
+  app log says "tried to start it" when this happened.
