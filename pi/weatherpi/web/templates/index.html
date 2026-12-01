@@ -38,7 +38,7 @@
     <div class="station-name">{{ station_name }}</div>
     <div id="status" class="ok">Online</div>
     <div class="export">
-      <select id="csvRange">
+      <select id="range" aria-label="Time range for the charts and the CSV export">
         <option value="24h">Last 24h</option>
         <option value="7d">Last 7 days</option>
         <option value="30d">Last 30 days</option>
@@ -71,15 +71,65 @@
 <script>
 const REFRESH = {{ refresh_interval }} * 1000;
 const STALE = {{ stale_threshold }} * 1000;
+const RANGES = ['24h', '7d', '30d', 'all'];
+const HOUR = 3600 * 1000, DAY = 24 * HOUR;
 let tempChart, rainChart;
+let loadSeq = 0;  // a slow response for an old range must not overwrite a newer one
+
+const rangeEl = document.getElementById('range');
+try {
+  const saved = localStorage.getItem('weatherpi.range');
+  if (RANGES.includes(saved)) rangeEl.value = saved;
+} catch (e) { /* storage blocked: start on 24h */ }
+
+// Time unit for the charts' x-axis ticks and rain bars: hours for a day, days for a week or a
+// month, and for "all" days up to about three months, then months.
+function unitFor(range, start, end) {
+  if (range === '24h') return 'hour';
+  if (range === 'all' && end - start > 92 * DAY) return 'month';
+  return 'day';
+}
+
+// Local-time calendar steps (so ticks and bars line up with local midnights and hours).
+function floorTo(ms, unit) {
+  const d = new Date(ms);
+  if (unit === 'hour') d.setMinutes(0, 0, 0);
+  else { d.setHours(0, 0, 0, 0); if (unit === 'month') d.setDate(1); }
+  return d.getTime();
+}
+function nextStep(ms, unit) {
+  const d = new Date(ms);
+  if (unit === 'hour') return ms + HOUR;
+  if (unit === 'day') d.setDate(d.getDate() + 1); else d.setMonth(d.getMonth() + 1);
+  return d.getTime();
+}
+function steps(start, end, unit) {
+  const out = [];
+  for (let t = floorTo(start, unit); t <= end; t = nextStep(t, unit)) out.push(t);
+  return out;
+}
+function fmt(ms, unit) {
+  const d = new Date(ms);
+  if (unit === 'hour') return d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  if (unit === 'day') return d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'});
+  return d.toLocaleDateString([], {month: 'short', year: 'numeric'});
+}
+function fmtFull(ms) {
+  const d = new Date(ms);
+  return d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'}) + ' ' +
+    d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+}
 
 async function loadData() {
+  const range = rangeEl.value;
+  const seq = ++loadSeq;
   try {
     const [curr, hist, health] = await Promise.all([
       fetch('/api/current').then(r => r.json()),
-      fetch('/api/history?range=24h').then(r => r.json()),
+      fetch('/api/history?range=' + encodeURIComponent(range)).then(r => r.json()),
       fetch('/health').then(r => r.json())
     ]);
+    if (seq !== loadSeq) return;
 
     document.getElementById('temp').textContent = curr.temp_c != null ? curr.temp_c.toFixed(1) : '--';
     document.getElementById('tempUnit').textContent = curr.temp_present === false ? '°C · sensor not found' : '°C';
@@ -104,37 +154,64 @@ async function loadData() {
     if (tempChart) tempChart.destroy();
     if (rainChart) rainChart.destroy();
 
-    const labels = hist.temps.map(t => new Date(t.timestamp).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}));
-    const data = hist.temps.map(t => t.temp_c);
+    // The x-axis spans the whole chosen range, even where there's no data yet.
+    const end = Date.parse(hist.end);
+    const start = Math.min(Date.parse(hist.start), end);
+    const unit = unitFor(hist.range, start, end);
+    const points = hist.temps.map(t => ({ x: Date.parse(t.timestamp), y: t.temp_c }));
 
     tempChart = new Chart(tempCtx, {
       type: 'line',
-      data: { labels, datasets: [{ label: 'Temp °C', data, borderColor: '#2563eb', tension: 0.2, pointRadius: 0 }] },
-      options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: false } } }
+      data: { datasets: [{ label: 'Temp °C', data: points, borderColor: '#2563eb', borderWidth: 1.5, tension: 0.2, pointRadius: 0 }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, parsing: false, animation: false,
+        interaction: { mode: 'nearest', axis: 'x', intersect: false },
+        plugins: {
+          decimation: { enabled: true, algorithm: 'lttb', samples: 500 },
+          tooltip: { callbacks: { title: items => items.length ? fmtFull(items[0].parsed.x) : '' } }
+        },
+        scales: {
+          x: {
+            type: 'linear', min: start, max: end,
+            afterBuildTicks: axis => { axis.ticks = steps(start, end, unit).filter(t => t >= start).map(value => ({ value })); },
+            ticks: { callback: value => fmt(value, unit), maxRotation: 0, autoSkipPadding: 12 }
+          },
+          y: { beginAtZero: false }
+        }
+      }
     });
 
-    const rainBuckets = {};
+    // One bar per hour (24h), day (7d, 30d) or day/month ("all"), empty ones included.
+    const buckets = steps(start, end, unit);
+    const index = new Map(buckets.map((t, i) => [t, i]));
+    const rainData = buckets.map(() => 0);
     hist.rains.forEach(r => {
-      const d = new Date(r);
-      const key = d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-      rainBuckets[key] = (rainBuckets[key] || 0) + 1;
+      const i = index.get(floorTo(Date.parse(r), unit));
+      if (i !== undefined) rainData[i] += 1;
     });
-    const rainLabels = Object.keys(rainBuckets);
-    const rainData = Object.values(rainBuckets);
 
     rainChart = new Chart(rainCtx, {
       type: 'bar',
-      data: { labels: rainLabels, datasets: [{ label: 'Rain tips', data: rainData, backgroundColor: '#0ea5e9' }] },
-      options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } }
+      data: { labels: buckets.map(t => fmt(t, unit)), datasets: [{ label: 'Rain tips', data: rainData, backgroundColor: '#0ea5e9' }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        scales: { x: { ticks: { maxRotation: 0, autoSkipPadding: 12 } }, y: { beginAtZero: true, ticks: { stepSize: 1 } } }
+      }
     });
   } catch (e) {
     console.error('Failed to load data', e);
   }
 }
 
-document.getElementById('csvRange').addEventListener('change', (e) => {
-  document.getElementById('csvDownload').href = '/api/export.csv?range=' + e.target.value;
+function applyRange() {
+  document.getElementById('csvDownload').href = '/api/export.csv?range=' + rangeEl.value;
+}
+rangeEl.addEventListener('change', () => {
+  try { localStorage.setItem('weatherpi.range', rangeEl.value); } catch (e) { /* not saved */ }
+  applyRange();
+  loadData();
 });
+applyRange();
 
 loadData();
 setInterval(loadData, REFRESH);

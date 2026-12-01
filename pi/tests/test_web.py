@@ -148,6 +148,35 @@ def test_history_ranges(seeded, rng, n_temps, n_rains):
     assert all(datetime.fromisoformat(r).utcoffset() == timedelta(0) for r in data["rains"])
 
 
+def test_history_reports_its_window(seeded):
+    data = client_for(seeded).get("/api/history?range=7d").json()
+    assert datetime.fromisoformat(data["end"]) == NOW
+    assert datetime.fromisoformat(data["start"]) == NOW - timedelta(days=7)
+
+
+def test_history_all_starts_at_first_reading(seeded):
+    data = client_for(seeded).get("/api/history?range=all").json()
+    assert data["range"] == "all"
+    assert len(data["temps"]) == 160
+    assert len(data["rains"]) == 6
+    first = NOW - timedelta(minutes=30) - timedelta(hours=6 * 159)
+    assert datetime.fromisoformat(data["start"]) == first
+    assert datetime.fromisoformat(data["end"]) == NOW
+
+
+def test_history_all_with_no_data_is_an_empty_window(db):
+    data = client_for(db).get("/api/history?range=all").json()
+    assert data["temps"] == [] and data["rains"] == []
+    assert data["start"] == data["end"] == NOW.isoformat()
+
+
+def test_dashboard_range_picker_drives_the_charts(seeded):
+    html = client_for(seeded).get("/").text
+    assert 'id="range"' in html
+    assert "'/api/history?range=' + encodeURIComponent(range)" in html
+    assert "/api/history?range=24h" not in html
+
+
 def test_history_unknown_range_falls_back_to_24h(seeded):
     data = client_for(seeded).get("/api/history?range=bogus").json()
     assert data["range"] == "24h"
@@ -219,7 +248,7 @@ def test_dashboard_renders_with_local_chartjs(db):
     assert "const REFRESH = 45 * 1000;" in html
     assert "const STALE = 700 * 1000;" in html
     assert "Allotment &lt;Station&gt;" in html  # autoescaped
-    for endpoint in ("/api/current", "/api/history?range=24h", "/health", "/api/export.csv"):
+    for endpoint in ("/api/current", "/api/history?range=", "/health", "/api/export.csv"):
         assert endpoint in html
     assert "rain_mm_today" in html
 

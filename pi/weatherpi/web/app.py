@@ -1,9 +1,10 @@
 """Dashboard (D24): the v1 dashboard, ported to the weatherpi package.
 
 Endpoints (unchanged from v1): ``/``, ``/health``, ``/api/current``,
-``/api/history?range=24h|7d|30d``, ``/api/export.csv?range=24h|7d|30d|all``.
-v2 additions: ``/api/current`` returns ``rain_mm_today`` and ``temp_present``; Chart.js is
-served from ``/static`` instead of a CDN.
+``/api/history?range=24h|7d|30d|all``, ``/api/export.csv?range=24h|7d|30d|all``.
+v2 additions: ``/api/current`` returns ``rain_mm_today`` and ``temp_present``; ``/api/history``
+also takes ``all`` and returns the window's ``start`` and ``end`` (the dashboard's range picker
+drives both the charts and the CSV export); Chart.js is served from ``/static`` instead of a CDN.
 
 Build an app with :func:`create_app`. ``weatherpi.web.app:app`` also works (for
 ``uvicorn weatherpi.web.app:app``); it's created on first access, not at import time.
@@ -59,6 +60,11 @@ def local_midnight_utc(now: datetime, tz: tzinfo | None = None) -> datetime:
         return midnight.astimezone(UTC)
     local_date = now.astimezone(tz).date()
     return datetime.combine(local_date, time(), tzinfo=tz).astimezone(UTC)
+
+
+def _as_utc(ts: datetime) -> datetime:
+    """Stored timestamps are aware UTC; tolerate naive ones (assume UTC)."""
+    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
 
 
 class TTLCache:
@@ -160,18 +166,26 @@ def create_app(
 
     @app.get("/api/history")
     async def history(range: str = "24h") -> dict:
-        if range not in HISTORY_RANGES:
+        if range not in HISTORY_RANGES and range != "all":
             range = "24h"
         key = f"history:{range}"
         cached = cache.get(key)
         if cached is not None:
             return cached
         now = clock()
-        start = now - HISTORY_RANGES[range]
+        start = now - HISTORY_RANGES[range] if range in HISTORY_RANGES else EXPORT_EARLIEST
+        temps = db.get_temperature_range(start, now)
+        rains = db.get_rain_range(start, now)
+        if range == "all":  # the window starts at the first reading (or now, if there's none)
+            firsts = [datetime.fromisoformat(temps[0]["timestamp"])] if temps else []
+            firsts += rains[:1]
+            start = min((_as_utc(t) for t in firsts), default=now)
         payload = {
-            "temps": db.get_temperature_range(start, now),
-            "rains": [r.isoformat() for r in db.get_rain_range(start, now)],
+            "temps": temps,
+            "rains": [r.isoformat() for r in rains],
             "range": range,
+            "start": start.isoformat(),
+            "end": now.isoformat(),
         }
         cache.set(key, payload)
         return payload
