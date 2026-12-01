@@ -128,6 +128,14 @@ class TailscaleManager:
                 else "up_failed"
             log.warning("tailscale up failed: %s", res.output[-300:])
             raise JobFailed(self.last_error)
+        # Read-only root (D14): apt-based Tailscale auto-updates unpack into the RAM overlay,
+        # starve memory on the 512 MB Pi Zero W and trigger a hardware watchdog reset daily.
+        sres = self.r.run(
+            ["tailscale", "set", "--auto-update=false", "--update-check=false"],
+            timeout=15,
+        )
+        if not sres.ok:
+            log.warning("tailscale set --auto-update=false failed: %s", sres.output[-300:])
 
     def serve(self) -> dict:
         st = parse_status(self.r.run(["tailscale", "status", "--json"], timeout=15).stdout)

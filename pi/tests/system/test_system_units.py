@@ -166,6 +166,20 @@ def test_nftables_dropin_does_not_flush_ruleset():
     assert stops[-1].lstrip("-") == "/usr/sbin/nft delete table inet weatherpi"
 
 
+def test_tailscaled_dropin_disables_auto_update():
+    s = parse_unit(SYSTEMD_DIR / "tailscaled.service.d" / "weatherpi.conf")
+    posts = s["Service"]["ExecStartPost"]
+    assert any(
+        "--auto-update=false" in v and "--update-check=false" in v and v.startswith("-")
+        for v in posts
+    )
+
+
+def test_swap_conf_uses_pure_zram():
+    s = parse_unit(PI_DIR / "etc" / "rpi" / "swap.conf.d" / "50-weatherpi.conf")
+    assert one(s, "Main", "Mechanism") == "zram"
+
+
 def test_install_enables_every_installable_unit():
     text = (PI_DIR / "install.sh").read_text()
     m = re.search(r"^UNITS=\((.*?)^\)", text, re.DOTALL | re.MULTILINE)

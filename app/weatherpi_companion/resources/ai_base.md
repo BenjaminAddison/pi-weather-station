@@ -125,6 +125,12 @@ scripts from the internet.
   the owner should use **Shut down** in the app and wait for the LED to stop first.
 - **SD card failure:** if the Pi shows up on a Windows computer only as "BCM2708 Boot",
   it can't read its SD card at all. The card needs replacing and re-flashing.
+- **Reboot loop on an older image:** a Pi that restarts on its own about once a day, with
+  a short `uptime_s` and `mem.swaptotal_mb` at or near 0 in diagnostics, was running the
+  512 MB out of RAM until the hardware watchdog reset it. The current image fixes this
+  (Tailscale auto-updates off, the apt/man/dpkg background timers masked, and pure zram
+  swap on the read-only root). A station on an older image — check `image-version` — is
+  cured by re-flashing the latest image; its data and settings should be backed up first.
 - **WiFi:** the Pi only does 2.4 GHz. A changed router password or a new router means
   WiFi must be set again over the USB cable.
 - **Temperature sensor missing:** no `28-*` device means a wiring problem (data wire on

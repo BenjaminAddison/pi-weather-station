@@ -119,6 +119,8 @@ class FakeOS:
     ts_auth_url: str = ""
     ts_hostname: str = "weatherpi"
     ts_serve: dict = field(default_factory=dict)
+    ts_auto_update: bool = True
+    ts_update_check: bool = True
     # recorded effects
     calls: list[list[str]] = field(default_factory=list)
     passwords: dict[str, str] = field(default_factory=dict)
@@ -512,6 +514,17 @@ class FakeOS:
                 if self.ts_state == "Running":
                     self.ts_state = "Stopped"
                 self._cancel.set()
+                return Result(0)
+            if args[:1] == ["set"]:
+                for flag in args[1:]:
+                    if flag == "--auto-update=false":
+                        self.ts_auto_update = False
+                    elif flag in ("--auto-update", "--auto-update=true"):
+                        self.ts_auto_update = True
+                    elif flag == "--update-check=false":
+                        self.ts_update_check = False
+                    elif flag in ("--update-check", "--update-check=true"):
+                        self.ts_update_check = True
                 return Result(0)
         if args[:1] == ["up"]:
             return self._ts_up(args[1:], timeout)

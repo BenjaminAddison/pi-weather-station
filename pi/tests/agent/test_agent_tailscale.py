@@ -75,6 +75,8 @@ def test_full_login_and_serve_flow(online, fake):
 
     assert fake.approve()
     agent_of(client).tailscale.job.wait(5)
+    assert ["tailscale", "set", "--auto-update=false", "--update-check=false"] in fake.calls
+    assert fake.ts_auto_update is False and fake.ts_update_check is False
     st = _status(client, h)
     assert st["backend_state"] == "Running"
     assert st["auth_url"] is None

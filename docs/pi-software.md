@@ -83,7 +83,7 @@ wifi:    {ping_target: "1.1.1.1", check_interval: 300}
 | `weatherpi-firstboot.service` | root | oneshot, skipped once `/var/lib/weatherpi/firstboot.done` exists: runs `rpi-usb-gadget on -f` only if the image's offline gadget setup is missing (then reboots once), `rfkill unblock wifi`, `ssh-keygen -A` if no host keys, creates the data dirs with the right owners (the logger creates the DB itself) |
 | `nftables.service` | root | ruleset from `pi/nftables.conf` (see network roles) |
 | `rpi-usb-gadget-ics.service` | root | from the stock package |
-| `tailscaled.service` | root | from the Tailscale package |
+| `tailscaled.service` | root | from the Tailscale package, plus drop-in `tailscaled.service.d/weatherpi.conf` to disable auto-updates (D14) |
 
 ## Read-only root (D14)
 
@@ -109,7 +109,11 @@ Implemented 2026-11-02 (W8) in `image/build.sh`, `pi/firstboot.sh`, `pi/scripts/
 
 **Maintenance mode** (`POST /v1/system/maintenance`): removes `overlayroot=tmpfs` from `cmdline.txt` (or adds it back) and reboots. While it's on, the root is an ordinary writable filesystem for `apt upgrade`, redeploying `/opt/weatherpi`, or debugging. `/v1/diagnostics` and the app's home screen show the state, and the home screen reminds the owner while it's on.
 
-**RAM:** the overlay's upper layer is a tmpfs on a 512 MB Pi. Writes outside `/data` are small (`/tmp`, `/run`, apt lists), so this is fine in normal use; anything big is done in maintenance mode.
+**RAM, swap and background timers:** the overlay's upper layer is a tmpfs (~213 MB) on a 512 MB Pi Zero W. Three things keep it from starving RAM or triggering the BCM2835 hardware watchdog (found during M6 hardware testing):
+
+- **Tailscale auto-updates are off** (`tailscale set --auto-update=false --update-check=false`, run by the agent right after `tailscale up` and on every boot by `tailscaled.service.d/weatherpi.conf`). An apt-based Tailscale update cannot persist across a reboot on a read-only root anyway; running it unpacks into the RAM overlay, starves memory, and triggers a daily hardware watchdog reset loop.
+- **Volatile-root timers are masked** in the image (`apt-daily.timer`, `apt-daily-upgrade.timer`, `man-db.timer`, `dpkg-db-backup.timer`). Leaving apt timers enabled writes ~86 MB of binary caches (`pkgcache.bin` + `srcpkgcache.bin`) into the RAM overlay every boot. Manual `apt` still works in maintenance mode.
+- **Pure zram swap** (`/etc/rpi/swap.conf.d/50-weatherpi.conf` sets `Mechanism=zram`). Pi OS Trixie's default `zram+file` depends on `systemd-remount-fs.service` for `/var/swap`, which fails on `overlayroot=tmpfs` (`overlay: No changes allowed in reconfigure`) and leaves the Pi with 0 MB swap. Pure zram needs no backing file and causes no SD-card wear.
 
 **Tests:** `pi/tests/system/` checks the fstab entries, the firstboot steps (with fakes) and `weatherpi-commit-etc` against a temp dir. On hardware (M6): `findmnt /` shows `overlay`; a reboot keeps the DB, WiFi, Tailscale and password; and a power pull while logging leaves a working Pi.
 

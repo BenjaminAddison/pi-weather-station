@@ -256,9 +256,15 @@ step_identity() {
 }
 
 step_hardening() {
-    log "Hardening (D14): noatime, disable Bluetooth"
+    log "Hardening (D14): noatime, disable Bluetooth, mask volatile-root timers"
     sed -i -E '/[[:space:]]\/[[:space:]]+ext4/ s/defaults(,noatime)?/defaults,noatime/' "$MNT/etc/fstab"
     in_pi systemctl disable bluetooth.service hciuart.service 2>/dev/null || true
+    # On overlayroot=tmpfs, apt/man/dpkg timers write ~86 MB of volatile caches into RAM
+    # every boot for no benefit; manual apt upgrades still work in maintenance mode.
+    for t in apt-daily.timer apt-daily-upgrade.timer man-db.timer dpkg-db-backup.timer; do
+        in_pi systemctl disable "$t" 2>/dev/null || true
+        in_pi systemctl mask "$t" 2>/dev/null || true
+    done
 }
 
 step_data_layout() {
@@ -324,6 +330,11 @@ step_verify() {
     done
     check test -x "$MNT/usr/local/sbin/weatherpi-commit-etc"
     check grep -qx "Storage=persistent" "$MNT/etc/systemd/journald.conf.d/weatherpi.conf"
+    check grep -qx "Mechanism=zram" "$MNT/etc/rpi/swap.conf.d/50-weatherpi.conf"
+    check grep -q -- "--auto-update=false" "$MNT/etc/systemd/system/tailscaled.service.d/weatherpi.conf"
+    for t in apt-daily.timer apt-daily-upgrade.timer man-db.timer dpkg-db-backup.timer; do
+        check bash -c "[ \"\$(readlink '$MNT/etc/systemd/system/$t' 2>/dev/null)\" = /dev/null ]"
+    done
     # Real-tool checks: firewall syntax (container's nft, check-only) and effective sshd config.
     command -v nft >/dev/null || apt-get install -y -qq nftables >/dev/null
     check nft -c -f "$MNT/etc/nftables.d/weatherpi.nft"

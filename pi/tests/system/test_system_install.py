@@ -63,6 +63,7 @@ def test_tree(bash, src, root):
         if p.is_file():
             assert (units / p.name).read_text() == p.read_text()
     assert (units / "nftables.service.d/weatherpi.conf").is_file()
+    assert (units / "tailscaled.service.d/weatherpi.conf").is_file()
 
     assert (root / "etc/nftables.d/weatherpi.nft").read_text() == (
         src / "nftables.conf"
@@ -70,6 +71,7 @@ def test_tree(bash, src, root):
     assert 'include "/etc/nftables.d/*.nft"' in (root / "etc/nftables.conf").read_text()
     assert (root / "etc/ssh/sshd_config.d/40-weatherpi.conf").is_file()
     assert (root / "etc/systemd/journald.conf.d/weatherpi.conf").is_file()
+    assert (root / "etc/rpi/swap.conf.d/50-weatherpi.conf").is_file()
 
     for d in ("var/lib/weatherpi/db", "var/lib/weatherpi/agent", "var/backups/weatherpi"):
         assert (root / d).is_dir()

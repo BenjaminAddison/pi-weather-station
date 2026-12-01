@@ -119,7 +119,7 @@ Saves the network (autoconnect on, with that priority) but **doesn't connect to 
 ```
 
 ### `POST /v1/tailscale/up` 🔒
-`{"hostname": "weatherpi"}` → `202`. Starts `tailscale up --hostname=... --ssh=false` with no wait. The agent captures the AuthURL, and the client polls status until `auth_url` appears, opens it in the browser, then keeps polling until `Running`.
+`{"hostname": "weatherpi"}` → `202`. Starts `tailscale up --hostname=... --ssh=false` with no wait, and once connected runs `tailscale set --auto-update=false --update-check=false` (apt-based auto-updates cannot persist on the read-only root and exhaust RAM on the Pi Zero W). The agent captures the AuthURL, and the client polls status until `auth_url` appears, opens it in the browser, then keeps polling until `Running`.
 Errors: `409 no_internet`.
 
 ### `POST /v1/tailscale/serve` 🔒
@@ -221,7 +221,7 @@ These are part of the contract. Where they differ from the sections above, these
   - `wifi/status.last_error`: can also be `radio_blocked` or `failed`
   - `wifi/scan` `security`: `open`, `WPA2`, `WPA2/WPA3` or `enterprise`
 - **WiFi connect safety:** the new profile is created under a temporary name and only replaces older profiles once it connects, so a wrong password never deletes a network that was working. While connecting, `/run/weatherpi/wifi-connect.lock` exists and the watchdog leaves WiFi alone.
-- **Commands:** `tailscale up --reset --hostname=X --ssh=false --timeout=600s`, and `tailscale serve --bg --yes http://127.0.0.1:<serve_port>`.
+- **Commands:** `tailscale up --reset --hostname=X --ssh=false --timeout=600s`, followed by `tailscale set --auto-update=false --update-check=false`, and `tailscale serve --bg --yes http://127.0.0.1:<serve_port>`.
 - **Diagnostics redaction** also hides email addresses (`[email]`) and Tailscale login URLs. The rain pin key is `gpio<rain.gpio_pin>_level`.
 - **Restore** restores the DB only, not `config.yaml`, and chowns it to `weatherpi`.
 - **Tests:** the agent runs in-process against `FakeOS` (`WEATHERPI_FAKE=1`); its fake WiFi password is `correct-horse`. The standalone mock agent was removed 2026-11-02 (D27).
