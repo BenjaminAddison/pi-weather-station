@@ -106,6 +106,9 @@ class FakeAgent:
         {"ssid": "Neighbour", "signal": 30, "security": "WPA2", "known": False,
          "in_use": False},
     ])
+    #: how many scans answer an empty list first (a fresh Pi's radio is still starting)
+    empty_scans: int = 0
+    scan_count: int = 0
     wifi_passwords: dict[str, str] = field(default_factory=lambda: {"ExampleWiFi": "goodpass1"})
     wifi_state: str = "disconnected"
     wifi_ssid: str | None = None
@@ -306,6 +309,9 @@ class FakeAgent:
             self.owner_password = body["new_password"]
             return httpx.Response(200, json={})
         if (method, path) == ("GET", "/v1/wifi/scan"):
+            self.scan_count += 1
+            if self.scan_count <= self.empty_scans:
+                return httpx.Response(200, json={"networks": []})
             return httpx.Response(200, json={"networks": self.wifi_networks})
         if (method, path) == ("POST", "/v1/wifi/connect"):
             if "priority" in body and not self._priority_ok(body["priority"]):

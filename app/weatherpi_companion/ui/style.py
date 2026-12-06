@@ -92,6 +92,8 @@ QFrame#CheckRow[state="warn"] {{ border-color: #f2dcb5; background: #fffbf3; }}
 QFrame#Callout {{ background: {ACCENT_SOFT}; border: 1px solid #c9d8fb; border-radius: 8px; }}
 QFrame#NavBar {{ background: {CARD}; border-top: 1px solid {BORDER}; }}
 QFrame#BusyBar {{ background: #f8fafc; border: 1px solid {BORDER}; border-radius: 8px; }}
+QFrame#UpdateBar {{ background: {ACCENT_SOFT}; border: none;
+    border-bottom: 1px solid #c9d8fb; }}
 
 QProgressBar {{ background: #e9edf2; border: none; border-radius: 4px; height: 8px;
     text-align: center; }}

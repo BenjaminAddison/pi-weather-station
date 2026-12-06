@@ -32,7 +32,8 @@ def test_core_modules_import_without_loading_qt():
         "import sys\n"
         "import weatherpi_companion.agent_client, weatherpi_companion.flows, "
         "weatherpi_companion.station, weatherpi_companion.backups, "
-        "weatherpi_companion.aihelp, weatherpi_companion.secrets\n"
+        "weatherpi_companion.aihelp, weatherpi_companion.secrets, "
+        "weatherpi_companion.updates\n"
         f"bad = [m for m in sys.modules if m.split('.')[0] in {QT!r}]\n"
         "assert not bad, bad\n"
     )

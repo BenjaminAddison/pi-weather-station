@@ -27,10 +27,12 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..flows import HostEnv
 from ..secrets import AppData, app_home
+from ..updates import check_for_update
 from . import worker
 from .context import AppContext
 from .sections import SECTION_IDS, SECTIONS, TITLES, create_section
 from .style import ACCENT, MUTED, OK, TEXT, apply_app_style, label, set_role
+from .widgets.updatebar import UpdateBar
 
 log = logging.getLogger(__name__)
 
@@ -313,9 +315,16 @@ class MainWindow(QMainWindow):
         self.steps.step_clicked.connect(self.show_section)
         self.steps.setVisible(only is None)
         row.addWidget(self.steps)
-        self.stack = QStackedWidget(shell)
+        content = QWidget(shell)
+        col = QVBoxLayout(content)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        self.update_bar = UpdateBar(content)  # D29
+        col.addWidget(self.update_bar)
+        self.stack = QStackedWidget(content)
         self.stack.setObjectName("Content")
-        row.addWidget(self.stack, 1)
+        col.addWidget(self.stack, 1)
+        row.addWidget(content, 1)
         self.setCentralWidget(shell)
 
         self.welcome: WelcomePage | None = None
@@ -326,6 +335,22 @@ class MainWindow(QMainWindow):
             self.show_section(start or initial_section(ctx.env.app_data))
         else:
             self.show_section(only)
+        if only is None:
+            self.check_for_update()
+
+    # D29: once per start, in the background; a failure (offline) is only logged
+    def check_for_update(self) -> None:
+        checker = self.ctx.update_checker
+        if checker is None:
+            return
+        worker.run_task(lambda _t: checker(), self._update_checked,
+                        on_error=lambda exc: log.info("Update check failed: %s", exc),
+                        owner=self)
+
+    def _update_checked(self, info) -> None:
+        self.ctx.update_info = info
+        log.info("Update check: latest %s, this is %s", info.latest, info.current)
+        self.update_bar.show_update(info)
 
     def section(self, section_id: str) -> QWidget:
         w = self.sections.get(section_id)
@@ -434,7 +459,7 @@ def run(qt_args: Sequence[str] | None = None, only: str | None = None) -> int:
     env = build_env()
     _setup_logging(env.app_data)
     log.info("WeatherPi Companion %s starting (only=%s)", __version__, only)
-    ctx = AppContext(home=env.app_data.home, env=env)
+    ctx = AppContext(home=env.app_data.home, env=env, update_checker=check_for_update)
     win = MainWindow(ctx, only=only)
     win.show()
     return app.exec()

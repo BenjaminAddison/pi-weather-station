@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ... import __version__
+from ... import RELEASES_URL, __version__
 from ...agent_client import AgentError, MaintenanceState, StationSettings
 from ...checks import CheckResult
 from ...secrets import StationProfile
@@ -37,6 +37,7 @@ from .. import desktop
 from ..context import AppContext
 from ..style import label, set_role
 from ..widgets.checklist import CheckList
+from ..widgets.updatebar import UPDATE_STEPS
 from ..worker import run_task
 from .setup import SavedNetworksPanel
 
@@ -292,6 +293,18 @@ class HomeSection(QWidget):
         self.setup_again_button.clicked.connect(self.setup_again)
         ul.addLayout(_row(self.setup_again_button))
         lay.addWidget(self.setup_card)
+        # D29: updates for this app (it never updates itself; the owner runs the installer)
+        self.update_card, upl = _card(body, "WeatherPi Companion updates")
+        self.update_state = label(f"You have version {__version__}.", "Muted")
+        upl.addWidget(self.update_state)
+        self.update_check_button = QPushButton("Check for updates", body)
+        self.update_check_button.clicked.connect(self.check_for_update)
+        self.update_download_button = QPushButton("Download update", body)
+        set_role(self.update_download_button, "primary")
+        self.update_download_button.clicked.connect(self.download_update)
+        self.update_download_button.hide()
+        upl.addLayout(_row(self.update_download_button, self.update_check_button))
+        lay.addWidget(self.update_card)
         lay.addStretch(1)
 
         nl.addStretch(1)
@@ -339,6 +352,45 @@ class HomeSection(QWidget):
             b.setChecked(k == key)
         if key == "wifi" and self.monitor is not None and self.isVisible():
             self.wifi_page.panel.reload()
+        if key == "settings" and self.ctx.update_info is not None:
+            self._show_update(self.ctx.update_info)
+
+    # ---------------------------------------------------------------- app updates (D29)
+
+    def check_for_update(self) -> None:
+        checker = self.ctx.update_checker
+        if checker is None:
+            self.update_state.setText("This copy of the app can't check for updates.")
+            return
+        self.update_check_button.setEnabled(False)
+        self.update_state.setText("Checking for updates...")
+        run_task(lambda _t: checker(), self._update_checked, on_error=self._update_failed,
+                 owner=self)
+
+    def _update_checked(self, info: Any) -> None:
+        self.update_check_button.setEnabled(True)
+        self.ctx.update_info = info
+        self._show_update(info)
+
+    def _update_failed(self, exc: BaseException) -> None:
+        self.update_check_button.setEnabled(True)
+        self.update_state.setText(f"Couldn't check for updates. Check this computer's internet "
+                                  f"connection and try again. (You have version "
+                                  f"{__version__}.)")
+
+    def _show_update(self, info: Any) -> None:
+        if info.available:
+            self.update_state.setText(f"Version {info.latest} is available. You have "
+                                      f"{info.current}.")
+            self.update_download_button.show()
+        else:
+            self.update_state.setText(f"You have the latest version ({info.current}).")
+            self.update_download_button.hide()
+
+    def download_update(self) -> None:
+        info = self.ctx.update_info
+        desktop.open_url(info.url if info is not None else RELEASES_URL)
+        self.update_state.setText(UPDATE_STEPS)
 
     def setup_again(self) -> None:
         if not self.confirm(self, "Set up again?",

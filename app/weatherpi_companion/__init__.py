@@ -1,4 +1,4 @@
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 #: Where releases (the app installer and the SD card image) are published.
 GITHUB_REPO = "BenjaminAddison/pi-weather-station"

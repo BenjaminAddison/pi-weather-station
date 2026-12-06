@@ -131,6 +131,12 @@ scripts from the internet.
   (Tailscale auto-updates off, the apt/man/dpkg background timers masked, and pure zram
   swap on the read-only root). A station on an older image — check `image-version` — is
   cured by re-flashing the latest image; its data and settings should be backed up first.
+- **"Can't see any WiFi networks" on first setup:** on a freshly flashed Pi the first scan
+  can come back empty while its WiFi radio switches on. Companion 0.2.2 and newer retry by
+  themselves; on an older app, press Scan again before moving the Pi.
+- **Old app:** Companion 0.2.2 and newer say when a newer version is out (a bar at the top,
+  and Settings → Check for updates). Older versions don't: the owner downloads the latest
+  installer from the GitHub Releases page and runs it over the old one.
 - **WiFi:** the Pi only does 2.4 GHz. A changed router password or a new router means
   WiFi must be set again over the USB cable.
 - **Temperature sensor missing:** no `28-*` device means a wiring problem (data wire on

@@ -682,7 +682,7 @@ class WifiPage(WizardPage):
         s = self.session
         self.scan_button.setEnabled(False)
         self.run(lambda _t: s.scan_wifi(), self._scanned,
-                 busy=None if quiet else "Looking for WiFi networks (about 5 seconds)...")
+                 busy=None if quiet else "Looking for WiFi networks (up to 15 seconds)...")
 
     def _scanned(self, res: Any) -> None:
         self.scanned = True

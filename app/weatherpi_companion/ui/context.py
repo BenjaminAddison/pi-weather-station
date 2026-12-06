@@ -30,6 +30,11 @@ class AppContext:
     hints: dict[str, Any] = field(default_factory=dict)
     #: tests can replace how a session is made
     session_factory: Callable[[HostEnv], SetupSession] = SetupSession
+    #: D29: ``updates.check_for_update`` (set by ``run()``); None means the app never asks
+    #: GitHub (tests, unless they set a fake)
+    update_checker: Callable[[], Any] | None = None
+    #: the last successful check (an ``updates.UpdateInfo``), shared by the banner and Settings
+    update_info: Any = None
 
     def go(self, section_id: str) -> None:
         if self.navigator is not None:

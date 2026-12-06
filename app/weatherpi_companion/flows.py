@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import logging
 import os
 import re
 import sys
@@ -92,6 +93,8 @@ ClientFactory = Callable[[str, str | None, str], AgentClient]  # (base_url, toke
 HttpGet = Callable[[str, float], int]  # (url, timeout) -> HTTP status; raises on failure
 SshVerifier = Callable[..., CheckResult]
 Progress = Callable[[Any, float], None]
+
+log = logging.getLogger(__name__)
 
 
 # --------------------------------------------------------------------------- environment
@@ -946,14 +949,25 @@ class SetupSession:
 
     # ---- page 5: wifi
 
-    def scan_wifi(self) -> WifiScanResult:
-        try:
-            nets = self.usb_client().wifi_scan()
-        except AgentError as exc:
-            if isinstance(exc, AgentUnreachable):
-                return WifiScanResult([_unreachable("wifi_scan", exc)])
-            return WifiScanResult([_fail("wifi_scan_failed", "Couldn't look for WiFi networks. "
-                                         "Try again.", str(exc), Action.RETRY)])
+    def scan_wifi(self, attempts: int = 3, delay: float = 3.0) -> WifiScanResult:
+        """Scan from the Pi. An empty list is retried a few times: on a freshly booted Pi
+        the WiFi radio starts switched off, the first scan switches it on, and that scan
+        reads the list about a second before the radio is ready (seen on agent 2.2.0)."""
+        nets: list[WifiNetwork] = []
+        for i in range(max(1, attempts)):
+            try:
+                nets = self.usb_client().wifi_scan()
+            except AgentError as exc:
+                if isinstance(exc, AgentUnreachable):
+                    return WifiScanResult([_unreachable("wifi_scan", exc)])
+                return WifiScanResult([_fail("wifi_scan_failed", "Couldn't look for WiFi "
+                                             "networks. Try again.", str(exc), Action.RETRY)])
+            if nets:
+                break
+            if i + 1 < attempts:
+                log.info("WiFi scan found nothing (attempt %d of %d); trying again", i + 1,
+                         attempts)
+                (self.env.sleep or time.sleep)(delay)
         if not nets:
             return WifiScanResult([_fail("wifi_none_found", "The WeatherPi can't see any WiFi "
                                          "networks. It only works with 2.4 GHz WiFi. Try moving "

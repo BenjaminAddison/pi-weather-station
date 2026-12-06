@@ -496,6 +496,24 @@ def test_wifi_scan_empty_is_optional(app_data):
     w.agent.wifi_networks = []
     r = s.scan_wifi()
     assert r.networks == [] and r.checks[0].code == "wifi_none_found" and all_ok(r.checks)
+    assert w.agent.scan_count == 3 and w.clock.sleeps == [3.0, 3.0]
+
+
+def test_wifi_scan_retries_while_the_radio_starts(app_data):
+    # a fresh Pi's first scan switches the radio on and comes back empty
+    s, w = make_session(app_data)
+    claim(s)
+    w.agent.empty_scans = 1
+    r = s.scan_wifi()
+    assert all_ok(r.checks) and r.checks[0].code == "wifi_scan"
+    assert [n.ssid for n in r.networks] == ["ExampleWiFi", "Neighbour"]
+    assert w.agent.scan_count == 2 and w.clock.sleeps == [3.0]
+
+
+def test_wifi_scan_no_retry_when_networks_found(app_data):
+    s, w = make_session(app_data)
+    claim(s)
+    assert s.scan_wifi().networks and w.agent.scan_count == 1 and w.clock.sleeps == []
 
 
 def test_wifi_scan_unreachable(app_data):
