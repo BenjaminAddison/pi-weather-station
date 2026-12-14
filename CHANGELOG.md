@@ -38,6 +38,11 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
 - `open_package` refuses update zips built with backslash entry names (matching the Linux station),
   and `apply_package` disarms `cmdline.txt` before replacing an already-armed update folder.
 
+### Fixed
+- The home screen kept refreshing every 30 s only until the window was minimised: after
+  restoring it, "Rain today" and the other values stayed frozen until **Refresh** was clicked.
+  It now refreshes straight away when the window comes back and keeps going.
+
 ## Pi software 2.1.0 (unreleased: awaiting the dry run on the test Pi)
 
 ### Added

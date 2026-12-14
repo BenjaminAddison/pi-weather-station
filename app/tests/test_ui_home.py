@@ -46,6 +46,22 @@ def test_status_online(qtbot, app_data):
     assert sec.problems.isHidden()
 
 
+def test_minimise_and_restore_keeps_refreshing(qtbot, app_data):
+    from PySide6.QtCore import Qt
+
+    agent = FakeAgent()
+    sec = make_home(qtbot, app_data, agent)
+    assert sec.timer.isActive()
+    sec.setWindowState(Qt.WindowState.WindowMinimized)
+    assert not sec.timer.isActive()
+    agent.tip()  # the bucket tips while the window is minimised
+    sec.setWindowState(Qt.WindowState.WindowNoState)
+    sec.showNormal()
+    wait_idle()
+    assert sec.timer.isActive()
+    assert f"({agent.tips_today} tips)" in sec.values["rain"].text()
+
+
 def test_change_interval(qtbot, app_data):
     agent = FakeAgent()
     sec = make_home(qtbot, app_data, agent)

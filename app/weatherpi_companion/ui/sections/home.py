@@ -746,6 +746,13 @@ class HomeSection(QWidget):
             self.timer.stop()
         super().hideEvent(e)
 
+    def showEvent(self, e) -> None:
+        # Minimising the window hides the section (timer stopped above) and restoring shows it
+        # again without on_enter, so pick the refresh back up here or the screen stays frozen.
+        super().showEvent(e)
+        if self.monitor is not None and self.timer is not None and not self.timer.isActive():
+            self.refresh()
+            self.timer.start()
 
     # ---------------------------------------------------------------- loading
 
