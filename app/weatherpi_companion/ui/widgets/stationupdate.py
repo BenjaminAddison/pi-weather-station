@@ -18,6 +18,7 @@ This file only shows it.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -769,7 +770,7 @@ class StationUpdateDialog(QDialog):
         self._set_busy(True)
         pkg, root = self.pkg, self.card.root
         run_task(lambda t: self.service.apply(pkg, root, progress=lambda *v: t.report(v)),
-                 lambda _r: self._show_done("put"), on_error=self._apply_failed,
+                 lambda _r: self._card_ready("put"), on_error=self._apply_failed,
                  on_progress=self._progress, owner=self)
 
     def _apply_failed(self, exc: BaseException) -> None:
@@ -789,6 +790,25 @@ class StationUpdateDialog(QDialog):
         row.addStretch(1)
         lay.addLayout(row)
         lay.addStretch(1)
+
+    def _card_ready(self, what: str) -> None:
+        """The card installs the update when the WeatherPi next starts. The pending record
+        ("put its SD card in this computer") is done with, and the home screen says it's
+        installing and to leave it plugged in, rather than the offline checks."""
+        with contextlib.suppress(Exception):  # both are conveniences for the home screen
+            self.service.clear_pending()
+        version = (self.pkg.version if self.pkg is not None
+                   else self.status.version if self.status is not None else "")
+        if self.station is not None:
+            with contextlib.suppress(Exception):
+                self.station.mark_updating(version)
+        self._show_done(what)
+
+    def _card_undone(self) -> None:
+        if self.station is not None:
+            with contextlib.suppress(Exception):
+                self.station.clear_updating()  # it starts normally, without the update
+        self._show_done("undo")
 
     def _show_done(self, what: str) -> None:
         self._set_busy(False)
@@ -815,7 +835,7 @@ class StationUpdateDialog(QDialog):
             return
         root = self.card.root
         self._set_busy(True)
-        run_task(lambda _t: self.service.undo(root), lambda _r: self._show_done("undo"),
+        run_task(lambda _t: self.service.undo(root), lambda _r: self._card_undone(),
                  on_error=self._failed, owner=self)
 
     # ---- 4. the report
@@ -880,7 +900,7 @@ class StationUpdateDialog(QDialog):
             return
         root = self.card.root
         self._set_busy(True)
-        run_task(lambda _t: self.service.rearm(root), lambda _r: self._show_done("rearm"),
+        run_task(lambda _t: self.service.rearm(root), lambda _r: self._card_ready("rearm"),
                  on_error=self._failed, owner=self)
 
     # ---------------------------------------------------------------- common

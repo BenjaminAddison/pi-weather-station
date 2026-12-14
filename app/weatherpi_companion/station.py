@@ -439,6 +439,15 @@ class StationMonitor:
         self._mark_updating(version)
         return result
 
+    def mark_updating(self, version: str) -> None:
+        """The WeatherPi is about to install an update by itself (its SD card was just prepared,
+        D33): the home screen says "installing, leave it plugged in" for UPDATE_WAIT_S instead
+        of the offline checks, which suggest unplugging it."""
+        self._mark_updating(version)
+
+    def clear_updating(self) -> None:
+        self._clear_updating()
+
     def _mark_updating(self, version: str) -> None:
         self.store.update_profile(update_sent_at=datetime.now(UTC).isoformat(timespec="seconds"),
                                   update_sent_version=version)

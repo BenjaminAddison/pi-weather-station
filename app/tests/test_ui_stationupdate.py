@@ -91,6 +91,12 @@ class FakeStation:
         self.calls.append("wait")
         return self.off
 
+    def mark_updating(self, version):
+        self.calls.append(f"updating {version}")
+
+    def clear_updating(self):
+        self.calls.append("not updating")
+
 
 @pytest.fixture
 def world(tmp_path):
@@ -405,6 +411,32 @@ def test_shutdown_saves_the_pending_record_for_this_station(qtbot, world, tmp_pa
     assert pending is not None and pending.version == "2.1.0"
     assert pending.backup_path == str(station.backup_path)
     assert svc.load_pending("someone-else") is None
+
+
+def test_prepared_card_says_installing_instead_of_put_the_card_in(qtbot, world, tmp_path):
+    """Once the card is prepared, "Continue update: put its SD card in this computer" would
+    have the owner pull the card out mid-install; the home screen says "installing" instead."""
+    svc, roots, card_dir = world
+    station = FakeStation()
+    station.backup_path = tmp_path / "weatherpi-backup-x.tar.gz"
+    station.backup_path.write_bytes(b"verified earlier")
+    dlg = make_dialog(qtbot, svc, station, serial="00000000abcd1234")
+    dlg.download_button.click()
+    wait_idle()
+    dlg.safe_button.click()
+    wait_idle()
+    assert svc.load_pending("00000000abcd1234") is not None
+    roots.append(make_card(card_dir, "ours"))
+    dlg.look_for_cards()
+    wait_idle()
+    dlg.put_button.click()
+    wait_idle()
+    assert dlg.current == "done"
+    assert svc.load_pending("00000000abcd1234") is None
+    assert station.calls[-1] == "updating 2.1.0"
+    dlg.undo_button.click()
+    wait_idle()
+    assert station.calls[-1] == "not updating"
 
 
 def test_failed_backup_saves_no_pending_record(qtbot, world):

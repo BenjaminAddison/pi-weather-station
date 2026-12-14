@@ -270,6 +270,11 @@ A GitHub Actions workflow (`.github/workflows/release.yml`) so the owner just do
   update", the diagnosis list is hidden, and the Overview button reads **Continue update**
   (dialog mode `continue`: re-opens the saved package, starts at the card page). Seeing the
   station online clears the record (`_clear_pending`), so a later update makes a new backup.
+  **Once the card is prepared** (put or prepared again) the record is cleared too, and the
+  monitor's "updating" marker is set (`StationMonitor.mark_updating`, the same one a network
+  update uses): while the WeatherPi installs offline the home screen says "installing a software
+  update, leave it plugged in", not "put its SD card in this computer" (which would have the
+  owner pull the card mid-install) nor the offline checks. *Undo* clears the marker.
 - Tests: `test_releases.py`, `test_station_update.py` (real temp "cards", real `MoveFileExW` on
   Windows), `test_ui_stationupdate.py` (the real service over temp folders, a fake station),
   and the updated `test_updates.py` / `test_flash_image.py` / `test_flash_service.py`.
