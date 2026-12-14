@@ -151,11 +151,26 @@ def test_failed_install_shows_the_log_to_save(qtbot, svc, tmp_path):
     dlg.net_button.click()
     qtbot.waitUntil(lambda: dlg.current == "net_done", timeout=5000)
     assert dlg.titles["net_done"].text() == "The update didn't install"
+    assert "still on software 2.1.0" in dlg.net_done_text.text()
     assert not dlg.net_log.isHidden() and dlg.net_log.toPlainText() == log
     target = tmp_path / "report.txt"
     dlg.ask_save_path = lambda _name: str(target)
     dlg.net_save_button.click()
     assert target.read_text(encoding="utf-8") == log
+
+
+def test_failed_after_installing_doesnt_claim_it_went_back(qtbot, svc):
+    """No rollback yet: a failure after the code swap leaves the new version running."""
+    log = "update 2.2.0\n== RESULT: FAILED (the installed code isn't version 2.2.0) ==\n"
+    station = NetStation(outcome=UpdateOutcome("failed", "2.2.0", "FAILED (...)", log))
+    dlg = dialog(qtbot, svc(), station)
+    get_package(qtbot, dlg)
+    dlg.net_button.click()
+    qtbot.waitUntil(lambda: dlg.current == "net_done", timeout=5000)
+    assert dlg.titles["net_done"].text() == "The update didn't finish properly"
+    assert "works as before" not in dlg.net_done_text.text()
+    assert "2.2.0" in dlg.net_done_text.text()
+    assert not dlg.net_log.isHidden()
 
 
 def test_not_received_offers_try_again_without_a_second_backup(qtbot, svc):

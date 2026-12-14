@@ -111,9 +111,17 @@ NET_OUTCOMES = {
              ("The WeatherPi now has software {new}. Its readings and settings are kept, and "
              "the backup made just now is on this computer.")),
     "failed": ("The update didn't install",
-               ("The WeatherPi went back to the software it had, so it works as before. Your "
+               ("The WeatherPi is still on software {new}, so it works as before. Your "
                "readings are safe, and so is the backup made just now. Please save the update "
                "log below and send it to whoever looks after your WeatherPi.")),
+    # failed after the new code was put in place: nothing puts the old code back (no rollback
+    # yet), so it runs the new software that didn't pass its checks
+    "failed_installed": ("The update didn't finish properly",
+                         ("The WeatherPi has the new software ({new}), but the checks after "
+                         "installing it didn't pass, so it may not work properly. Your readings "
+                         "are safe, and so is the backup made just now. Please save the update "
+                         "log below and send it to whoever looks after your WeatherPi as soon "
+                         "as you can.")),
     "cancelled": ("The update was skipped",
                   "The WeatherPi didn't install it and works as before."),
     "not_received": ("The update didn't reach the WeatherPi",
@@ -467,7 +475,11 @@ class StationUpdateDialog(QDialog):
         self._stop_progress()
         self._say("")
         self.outcome = outcome
-        title, text = NET_OUTCOMES.get(outcome.state, NET_OUTCOMES["timeout"])
+        state = outcome.state
+        if (state == "failed" and self.pkg is not None
+                and outcome.software_version == self.pkg.version):
+            state = "failed_installed"  # it runs the new code: it didn't go back
+        title, text = NET_OUTCOMES.get(state, NET_OUTCOMES["timeout"])
         self.titles["net_done"].setText(title)
         self.net_done_text.setText(text.format(new=outcome.software_version or "?"))
         log = outcome.log or ""
@@ -957,8 +969,10 @@ def _status_summary(st: CardStatus) -> str:
     if st.result == "ok":
         return f"The last update on this card{v} worked."
     if st.result == "failed":
-        return (f"The last update on this card{v} didn't work: {st.result_line}. The "
-                "WeatherPi still starts normally, with the software it had.")
+        return (f"The last update on this card{v} didn't work: {st.result_line}. If it "
+                "stopped before installing, the WeatherPi has the software it had; if it "
+                "stopped after, it has the new software, which didn't pass its checks. Save the "
+                "report and send it to whoever looks after your WeatherPi.")
     if st.state == "armed" and st.armed:
         return (f"This card is prepared for an update{v}, but the WeatherPi hasn't "
                 "installed it yet.")

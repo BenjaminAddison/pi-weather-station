@@ -168,8 +168,11 @@ scripts from the internet.
   0.3.0): the update dialog says *Install the update over the network* and **Back up and
   install**; no card, no unplugging. The app backs up first, uploads the signed package
   (`POST /v1/system/update`), and follows the Pi through its restarts (about 20 minutes, up to
-  40) until `GET /v1/system/update` reports on that package: *installed*, *didn't install* (the
-  Pi went back to its old software; the dialog shows the log to save), *didn't reach the
+  40) until `GET /v1/system/update` reports on that package: *installed*, *didn't install* (it
+  still runs its old software; the dialog shows the log to save), *didn't finish properly*
+  (it failed **after** the new code was installed: there's no automatic rollback, so it runs
+  the new software that failed its checks; get the log; the previous code is in
+  `/opt/weatherpi/weatherpi.prev`), *didn't reach the
   WeatherPi* (nothing changed; Try again) or *not back yet*. **Meanwhile the home screen says
   "Your WeatherPi is installing a software update": that's normal, tell the owner to leave it
   plugged in and not to follow any "use the USB cable" advice until 40 minutes have passed.**

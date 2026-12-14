@@ -114,8 +114,10 @@ USB cable), and you don't touch the WeatherPi at all:
    home screen says **Your WeatherPi is installing a software update**: don't unplug it, and
    don't take its card out. You can close the app; the WeatherPi carries on.
 4. The app says **The update is installed** with the new version. If it says **The update didn't
-   install**, the WeatherPi went back to its previous software and works as before: click **Save
-   the log as a file...** and send the file to whoever looks after your WeatherPi.
+   install**, the WeatherPi still has its previous software and works as before. If it says
+   **The update didn't finish properly**, it has the new software but that didn't pass its
+   checks, so it may not work properly. Either way, click **Save the log as a file...** and send
+   the file to whoever looks after your WeatherPi.
 
 The card route above still works (**Use the SD card instead**), and it's the one to use if the
 WeatherPi is offline.

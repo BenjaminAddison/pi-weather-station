@@ -60,8 +60,10 @@ class Connection:
 class UpdateOutcome:
     """How a network update ended, as far as the app could tell (D35).
 
-    ``state``: "done" (installed: ``software_version`` is the new one), "failed" (the
-    station started its old software again; ``result`` and ``log`` say why), "cancelled"
+    ``state``: "done" (installed: ``software_version`` is the new one), "failed" (it
+    didn't finish; ``result`` and ``log`` say why. ``software_version`` tells whether the old
+    software still runs, or the new code stayed in place after failing its checks: there is no
+    rollback yet), "cancelled"
     (the station skipped it), "not_received" (it answers, and the update never reached it:
     nothing changed), "timeout" (not back, or not finished, within UPDATE_WAIT_S),
     "stopped" (the owner closed the window; the station carries on by itself)."""

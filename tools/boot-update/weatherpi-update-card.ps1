@@ -280,7 +280,7 @@ if ($state -and $state.Id -eq $id -and $state.Status -in @('done', 'failed', 'st
     Say ''
     switch ($state.Status) {
         'done' { Write-Host "This card has been updated to $version already. All done." -ForegroundColor Green }
-        'failed' { Write-Host 'The WeatherPi tried this update, but it did not work. It still starts normally with the software it had.' -ForegroundColor Yellow }
+        'failed' { Write-Host 'The WeatherPi tried this update, but it did not work. Please send weatherpi-update-log.txt from the card to whoever looks after your WeatherPi: it says whether the WeatherPi still has its old software or has the new software that failed its checks.' -ForegroundColor Yellow }
         'started' { Write-Host 'The WeatherPi started this update but did not finish it (perhaps the power went off).' -ForegroundColor Yellow }
     }
     if ($copied) { Say "The update report is on your Desktop: $(Split-Path $copied -Leaf)"; Say 'Please email it to the person who sent you the update.' }

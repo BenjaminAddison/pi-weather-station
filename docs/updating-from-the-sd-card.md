@@ -219,7 +219,9 @@ From 2.1.0 the station can also take an update **over the network** (USB or Tail
 partition (`weatherpi-update.new`, checked on disk, then renamed into place), arms `cmdline.txt`
 with the same `bootupdate.arm` as above and reboots. Everything after that is this document's
 boot update, unchanged: `start.sh` restores `cmdline.txt` first, `update.sh` writes the log and
-`STATE`, and a failed update still starts the old software. `GET /v1/system/update` reads the
+`STATE`. A failed update starts the old software only if it failed **before** `install.sh`
+swapped the code; after that (install, the step 6 checks) the new code stays and the previous
+code is in `/opt/weatherpi/weatherpi.prev` (no automatic rollback yet). `GET /v1/system/update` reads the
 result and the log back, so nobody needs the card.
 
 The station needs 2.1.0 (with agent 2.4.0 and a key in `update-signers`) **before** it can be
