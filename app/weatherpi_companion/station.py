@@ -346,11 +346,17 @@ class StationMonitor:
     def backup_now(self, folder: Path | None = None,
                    progress: Callable[[int, int | None], None] | None = None
                    ) -> backups.BackupCheck:
-        client = self.client()
-        if client is None:
+        # its own connection, like send_update: a backup takes minutes on a Pi Zero, and the
+        # home screen's refresh closes self.conn whenever one of its requests fails
+        conn = self._own_connection()
+        if conn is None:
             raise AgentError("unreachable", "The WeatherPi isn't reachable")
-        check = backups.download_and_verify(client, folder or self.env.app_data.backups_dir,
-                                            self.profile.hostname, progress)
+        try:
+            check = backups.download_and_verify(conn.client,
+                                                folder or self.env.app_data.backups_dir,
+                                                self.profile.hostname, progress)
+        finally:
+            conn.client.close()
         if check.ok:
             self.store.update_profile(last_backup_at=check.manifest.get("created_at"))
         return check

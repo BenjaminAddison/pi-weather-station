@@ -157,6 +157,27 @@ def test_backup_now_and_overdue(app_data):
     assert check.ok and mon.store.load_profile().last_backup_at == "2026-10-19T11:05:00Z"
 
 
+def test_backup_uses_its_own_connection(app_data, monkeypatch):
+    """The home screen's refresh drops self.conn when a request fails; the multi-minute backup
+    before an update must not be on that connection."""
+    agent = FakeAgent()
+    mon, _ = setup_station(app_data, agent)
+    assert mon.refresh().online
+    shared = mon.conn.client
+    used = []
+    real = AgentClient.download_backup
+
+    def spy(self, *a, **kw):
+        used.append(self)
+        mon.drop()  # a refresh failed meanwhile
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(AgentClient, "download_backup", spy)
+    check = mon.backup_now()
+    assert check.ok
+    assert used and used[0] is not shared
+
+
 def test_ai_help_pack_from_monitor(app_data):
     agent = FakeAgent()
     mon, secrets = setup_station(app_data, agent)
