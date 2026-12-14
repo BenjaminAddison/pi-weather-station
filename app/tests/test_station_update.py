@@ -313,6 +313,10 @@ def test_status_reads_the_report(tmp_path):
     assert su.card_status(root).armed
     assert su.parse_result("x\n== RESULT: OK ==\n") == ("ok", "RESULT: OK")
     assert su.parse_result("") == ("", "")
+    # the update boot's time limit writes a plain line
+    plain = "step 4/6\nRESULT: FAILED (took longer than 1500s; restarting)\n"
+    assert su.parse_result(plain) == ("failed",
+                                      "RESULT: FAILED (took longer than 1500s; restarting)")
 
 
 # --------------------------------------------------------------------------- version and state

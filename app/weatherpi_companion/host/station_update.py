@@ -395,7 +395,9 @@ class CardStatus:
     result_line: str = ""
 
 
-_RESULT_RE = re.compile(r"^== RESULT: (OK|FAILED.*?) ==\s*$", re.MULTILINE)
+#: as the Pi's (agent/update.py): update.sh writes "== RESULT: ... ==", and its time limit
+#: writes a plain "RESULT: FAILED (took longer than ...)" line
+_RESULT_RE = re.compile(r"^(?:== )?RESULT: (OK|FAILED.*?)(?: ==)?\s*$", re.MULTILINE)
 
 
 def parse_result(log: str) -> tuple[str, str]:

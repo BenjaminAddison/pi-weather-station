@@ -297,7 +297,11 @@ A GitHub Actions workflow (`.github/workflows/release.yml`) so the owner just do
   `UPDATE_POLL_S` (15 s) for up to `UPDATE_WAIT_S` (40 min); a connection error just means
   "installing" and is retried; progress phases `restarting` (answering, still `armed`),
   `installing` (not answering), `checking` (answering, not finished). `update_outcome()`
-  matches on the package id only; `done` with another `software_version` counts as `failed`.
+  matches on the package id only; `done` with another `software_version` counts as `failed`,
+  and so does `started` (only the update boot writes it and it runs no network services, so a
+  station answering with it stopped part way: its 1500 s time limit or a power cut). The card
+  report's `parse_result` accepts the time limit's plain `RESULT: FAILED ...` line, as the
+  Pi's does.
   "Didn't arrive" = it answers with another id and `receiving` is false (it arms before it
   answers the upload). When no connection can be opened at all, `send_update` raises
   `not_sent` (status 0 like a lost answer, but nothing was sent): the dialog and

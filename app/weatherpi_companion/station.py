@@ -80,8 +80,16 @@ def update_outcome(status: UpdateStatus, update_id: str, version: str
                    ) -> UpdateOutcome | None:
     """The outcome once the station reports on *this* update (matched by id), else None
     (still to come: it hasn't restarted yet, or is installing)."""
-    if status.update_id != update_id or status.state not in ("done", "failed", "cancelled"):
+    if (status.update_id != update_id
+            or status.state not in ("done", "failed", "cancelled", "started")):
         return None
+    if status.state == "started":
+        # Only the update boot writes "started", and it runs no network services: a station
+        # that answers with it is back in a normal start, so the update stopped part way (its
+        # time limit, or a power cut) and won't finish by itself.
+        return UpdateOutcome("failed", status.software_version,
+                             status.result or "FAILED (it stopped part way: perhaps the "
+                             "power went off)", status.log)
     if status.state == "done" and status.software_version != version:
         # finished, but it isn't running the new version: count it as failed
         return UpdateOutcome("failed", status.software_version,

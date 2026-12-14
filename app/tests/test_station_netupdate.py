@@ -66,6 +66,18 @@ def test_failed_install_reports_the_log(app_data, pkg):
     assert not mon.updating()
 
 
+def test_update_stopped_by_its_time_limit_is_reported_at_once(app_data, pkg):
+    """The update boot's guard restarts it with STATE still "started": report it as failed
+    when the station is back, instead of waiting 40 minutes."""
+    agent = updatable(update_finish="stopped")
+    mon, _ = setup_station(app_data, agent)
+    mon.send_update(pkg, "2.2.0")
+    outcome = mon.wait_for_update(ID, "2.2.0", every=5)
+    assert outcome.state == "failed"
+    assert outcome.result == "FAILED (took longer than 1500s; restarting)"
+    assert agent.requests and len(agent.requests) < 20  # not 40 minutes of polling
+
+
 def test_refused_update_changes_nothing(app_data, pkg):
     agent = updatable(update_refuse=(403, "bad_signature", "not a trusted key"))
     mon, _ = setup_station(app_data, agent)
@@ -155,7 +167,9 @@ def test_update_outcome_matches_only_this_update():
         return UpdateStatus("2.2.0" if sw is None else sw, True, False, state, uid, "2.2.0")
 
     assert update_outcome(status("armed"), ID, "2.2.0") is None
-    assert update_outcome(status("started"), ID, "2.2.0") is None
+    # answering with "started": back in a normal start, so it stopped part way
+    stopped = update_outcome(status("started", sw="2.1.0"), ID, "2.2.0")
+    assert stopped.state == "failed" and "part way" in stopped.result
     assert update_outcome(status("done", uid="ffffffffffffffff"), ID, "2.2.0") is None
     assert update_outcome(status("done"), ID, "2.2.0").ok
     # "done" but still on the old version: counted as failed

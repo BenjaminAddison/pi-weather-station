@@ -285,6 +285,11 @@ class FakeAgent:
             folder["state"], self.update_result = "done", "OK"
         elif self.update_finish == "failed":
             folder["state"], self.update_result = "failed", "FAILED at install"
+        elif self.update_finish == "stopped":  # the update boot's time limit fired
+            folder["state"] = "started"
+            self.update_result = "FAILED (took longer than 1500s; restarting)"
+            self.update_log = f"update {self._update_version}\nRESULT: {self.update_result}\n"
+            return
         else:
             self.down = True  # never comes back
             return
