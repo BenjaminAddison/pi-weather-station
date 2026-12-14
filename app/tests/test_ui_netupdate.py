@@ -125,6 +125,15 @@ def test_unknown_refusal_shows_the_station_message(qtbot, svc):
     assert "Nothing was changed" in dlg.message.text()
 
 
+def test_unreachable_before_sending_stops_without_waiting(qtbot, svc):
+    station = NetStation(refuse=AgentError("not_sent", "not reachable", 0))
+    dlg = dialog(qtbot, svc(), station)
+    get_package(qtbot, dlg)
+    dlg.net_button.click()
+    qtbot.waitUntil(lambda: "wasn't sent" in dlg.message.text(), timeout=5000)
+    assert "wait" not in station.calls
+
+
 def test_lost_answer_still_follows_the_update(qtbot, svc):
     station = NetStation(refuse=AgentError("unreachable", "reset", 0))
     dlg = dialog(qtbot, svc(), station)

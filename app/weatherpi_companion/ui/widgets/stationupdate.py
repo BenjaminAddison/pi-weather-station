@@ -97,6 +97,9 @@ ERRORS = {
                     "was changed. Contact whoever looks after your WeatherPi.",
     "net_internal": "The WeatherPi couldn't put the update on its card. Nothing was changed. "
                     "Try again; if it happens again, use the SD card instead.",
+    "net_not_sent": "This computer couldn't reach the WeatherPi, so the update wasn't sent and "
+                    "nothing was changed. Check that it's plugged in and online, then try "
+                    "again.",
     "net_unauthorized": "The WeatherPi doesn't recognise this computer any more. Close this, "
                         "plug in the USB cable and use your recovery file on the home screen.",
 }
@@ -442,7 +445,7 @@ class StationUpdateDialog(QDialog):
             try:
                 station.send_update(pkg.zip_path, pkg.version)
             except AgentError as exc:
-                if exc.status == 0:
+                if exc.status == 0 and exc.code != "not_sent":
                     pass  # cut off: it may or may not have arrived; the wait finds out
                 elif exc.status == 401:
                     raise StationUpdateError("net_unauthorized", exc.message) from exc

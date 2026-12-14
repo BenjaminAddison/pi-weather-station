@@ -412,10 +412,13 @@ class StationMonitor:
 
     def send_update(self, zip_path: Path, version: str) -> dict[str, Any]:
         """Upload the package (``POST /v1/system/update``). Raises AgentError when the station
-        refuses it; then nothing was changed on it. On success it restarts by itself."""
+        refuses it; then nothing was changed on it. On success it restarts by itself.
+        ``status`` 0 means the answer was lost and it may have arrived (wait_for_update finds
+        out), except code ``not_sent``: no connection could be opened, so nothing was sent."""
         conn = self._own_connection()
         if conn is None:
-            raise AgentError("unreachable", "The WeatherPi isn't reachable")
+            raise AgentError("not_sent", "The WeatherPi isn't reachable, so the update wasn't "
+                             "sent. Nothing was changed.")
         try:
             result = conn.client.send_update(zip_path)
         except AgentError as exc:

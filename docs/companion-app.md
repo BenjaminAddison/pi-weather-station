@@ -299,7 +299,9 @@ A GitHub Actions workflow (`.github/workflows/release.yml`) so the owner just do
   `installing` (not answering), `checking` (answering, not finished). `update_outcome()`
   matches on the package id only; `done` with another `software_version` counts as `failed`.
   "Didn't arrive" = it answers with another id and `receiving` is false (it arms before it
-  answers the upload). `drop()` reads `self.conn` once, so two threads dropping can't crash.
+  answers the upload). When no connection can be opened at all, `send_update` raises
+  `not_sent` (status 0 like a lost answer, but nothing was sent): the dialog and
+  `send-update.py` treat it as a refusal and don't wait. `drop()` reads `self.conn` once, so two threads dropping can't crash.
 - **"Installing" on the home screen:** `send_update` stores `update_sent_at` and
   `update_sent_version` in the station profile (also when the answer was lost);
   `wait_for_update` clears them when it gets an outcome, and `refresh()` when the station

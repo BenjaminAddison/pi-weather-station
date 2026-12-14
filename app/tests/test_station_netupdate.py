@@ -86,6 +86,19 @@ def test_lost_answer_but_it_arrived(app_data, pkg):
     assert mon.wait_for_update(ID, "2.2.0", every=5).state == "done"
 
 
+def test_no_connection_at_all_is_not_a_lost_answer(app_data, pkg):
+    """Nothing could be opened: that's not "it may have arrived" (status 0), which would have
+    the app wait 40 minutes for an update that was never sent."""
+    agent = updatable()
+    mon, _ = setup_station(app_data, agent)
+    agent.down = True
+    with pytest.raises(AgentError) as e:
+        mon.send_update(pkg, "2.2.0")
+    assert e.value.code == "not_sent"
+    assert not mon.updating()
+    assert agent.update_posts == 0
+
+
 def test_cut_off_upload_is_reported_as_not_received(app_data, pkg):
     agent = updatable(update_cut_off=True)
     mon, _ = setup_station(app_data, agent)

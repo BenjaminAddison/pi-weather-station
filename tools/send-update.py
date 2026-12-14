@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         print(f"accepted: {mon.send_update(pkg.zip_path, pkg.version)}")
     except AgentError as exc:
-        if exc.status:
+        if exc.status or exc.code == "not_sent":
             print(f"refused (nothing changed): {exc.code}: {exc.message}")
             return 1
         print(f"no answer to the upload ({exc}); finding out whether it arrived ...")
