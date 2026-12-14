@@ -1,11 +1,13 @@
 #!/bin/bash
 # WeatherPi installer: deploys this pi/ directory onto a Raspberry Pi OS root filesystem.
 #
-#   install.sh [--root DIR] [--no-enable] [--force-config] [--skip-users]
+#   install.sh [--root DIR] [--no-enable] [--no-restart] [--force-config] [--skip-users]
 #
 #   --root DIR      target root filesystem (default /). The image build runs this inside
 #                   the chroot with the default root; on a live Pi it redeploys in place.
 #   --no-enable     don't enable the units (systemctl enable)
+#   --no-restart    on a live system, reload systemd but don't (re)start any service (the
+#                   boot-partition update runs this in a boot without services, D32)
 #   --force-config  overwrite an existing /etc/weatherpi/config.yaml
 #   --skip-users    don't create the weatherpi user/group and don't chown anything; for
 #                   test installs into a scratch dir on a PC (WEATHERPI_INSTALL_FAKE=1
@@ -18,6 +20,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT=/
 ENABLE=1
+RESTART=1
 FORCE_CONFIG=0
 SKIP_USERS=0
 [ "${WEATHERPI_INSTALL_FAKE:-0}" = 1 ] && SKIP_USERS=1
@@ -29,18 +32,20 @@ UNITS=(
     weatherpi-agent.service
     weatherpi-watchdog.service
     weatherpi-backup.timer
+    weatherpi-bootupdate.service
     nftables.service
 )
 
 log() { echo "install: $*"; }
 die() { echo "install: ERROR: $*" >&2; exit 1; }
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --root) [ $# -ge 2 ] || die "--root needs a directory"; ROOT="$2"; shift 2 ;;
         --root=*) ROOT="${1#--root=}"; shift ;;
         --no-enable) ENABLE=0; shift ;;
+        --no-restart) RESTART=0; shift ;;
         --force-config) FORCE_CONFIG=1; shift ;;
         --skip-users) SKIP_USERS=1; shift ;;
         -h | --help) usage; exit 0 ;;
@@ -110,13 +115,27 @@ find "$stage" -type d \( -name __pycache__ -o -name .pytest_cache \) -prune -exe
 find "$stage" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 chmod -R u=rwX,go=rX "$stage"
 own -R root:root "$stage"
-rm -rf "$(T /opt/weatherpi/weatherpi)"
-mv "$stage" "$(T /opt/weatherpi/weatherpi)"
+# Swap in the new code and keep the old one as weatherpi.prev (manual rollback). `mv --exchange`
+# (coreutils 9.5+, Trixie) swaps both names in one step, so a power cut can't leave no code.
+dest="$(T /opt/weatherpi/weatherpi)"
+prev="$(T /opt/weatherpi/weatherpi.prev)"
+if [ -d "$dest" ] && mv --exchange -T "$stage" "$dest" 2>/dev/null; then
+    rm -rf "$prev"
+    mv "$stage" "$prev" # the stage now holds the old code
+else
+    rm -rf "$prev"
+    [ -d "$dest" ] && mv "$dest" "$prev"
+    mv "$stage" "$dest"
+fi
 
 # --- 3. Scripts --------------------------------------------------------------------
 log "scripts:"
 for f in "$SRC"/scripts/*.sh; do
     put 0755 "$f" "$(T /opt/weatherpi/scripts)/$(basename "$f")"
+done
+for f in "$SRC"/scripts/*.sql; do # read-only diagnostic queries (D30)
+    [ -e "$f" ] || continue
+    put 0644 "$f" "$(T /opt/weatherpi/scripts)/$(basename "$f")"
 done
 put 0755 "$SRC/firstboot.sh" "$(T /opt/weatherpi/firstboot.sh)"
 # called by name by the agent (read-only root, D14)
@@ -196,7 +215,10 @@ if [ "$ENABLE" -eq 1 ]; then
     fi
 fi
 
-if [ "$live" -eq 1 ]; then
+if [ "$live" -eq 1 ] && [ "$RESTART" -eq 0 ]; then
+    log "live system, --no-restart: reloading systemd only (services start at the next boot)"
+    systemctl daemon-reload
+elif [ "$live" -eq 1 ]; then
     log "live system: reloading systemd and restarting WeatherPi services"
     systemctl daemon-reload
     if [ "$ENABLE" -eq 1 ]; then

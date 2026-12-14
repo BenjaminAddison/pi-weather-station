@@ -314,3 +314,20 @@ def test_tailscale_coming_up_moves_a_usb_connection_over(app_data):
     mon.env.runner.on(" up --timeout=", "")
     mon.env.clock.sleep(station.TAILSCALE_START_EVERY)
     assert mon.refresh().via == "tailscale"
+
+
+def test_offline_always_suggests_the_usb_cable(app_data):
+    """Tailscale can't reach it (e.g. moved to a farm with new WiFi): point at the cable, which
+    works without internet on either side; no button that doesn't exist ("Change WiFi")."""
+    agent = FakeAgent()
+    peers = [{"ID": "n2", "HostName": "weatherpi", "DNSName": "weatherpi.example.ts.net.",
+              "TailscaleIPs": ["100.94.2.31"], "OS": "linux", "Online": False}]
+    mon, _ = setup_station(app_data, agent, host_json=host_status_json(peers=peers))
+    d = station.diagnose_offline(mon.profile, mon.env)
+    assert [x.code for x in d] == ["pi_offline", "try_usb"]
+    assert d[-1].action == Action.PLUG_IN and "USB" in d[-1].message_for_owner
+    assert "PWR" in d[-1].message_for_owner  # never both ports at once
+    assert all("Change WiFi" not in x.message_for_owner for x in d)
+    # with the cable in, the USB row replaces the suggestion
+    mon2, _ = setup_station(app_data, agent, usb_state=host_usb.UsbState.NO_AGENT)
+    assert "try_usb" not in [x.code for x in station.diagnose_offline(mon2.profile, mon2.env)]

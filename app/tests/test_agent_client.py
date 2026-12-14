@@ -243,11 +243,12 @@ def test_system_endpoints():
     c.set_time(datetime(2026, 10, 19, 11, 5, tzinfo=UTC))
     assert agent.time_set_to == "2026-10-19T11:05:00Z"
     c.reboot()
-    c.shutdown()
     c.change_password("anotherpass")
     assert agent.owner_password == "anotherpass"
-    assert agent.paths()[-3:] == ["POST /v1/system/reboot", "POST /v1/system/shutdown",
-                                  "POST /v1/password"]
+    c.shutdown()  # last: the fake, like a real Pi, stops answering after it
+    assert agent.shutdown_called and agent.down
+    assert agent.paths()[-3:] == ["POST /v1/system/reboot", "POST /v1/password",
+                                  "POST /v1/system/shutdown"]
 
 
 def test_recover():

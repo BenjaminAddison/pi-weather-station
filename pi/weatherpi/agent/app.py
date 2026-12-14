@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from starlette.background import BackgroundTask
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+import weatherpi
 from weatherpi import config as wconfig
 from weatherpi import paths
 from weatherpi.agent import AGENT_VERSION
@@ -22,6 +23,7 @@ from weatherpi.agent.settings import SettingsManager
 from weatherpi.agent.storage import StorageManager
 from weatherpi.agent.system import SystemManager
 from weatherpi.agent.tailscale import TailscaleManager
+from weatherpi.agent.update import MAX_UPLOAD, UpdateManager
 from weatherpi.agent.wifi import PRIORITY_MAX, PRIORITY_MIN, WifiManager
 
 log = logging.getLogger("weatherpi.agent")
@@ -103,6 +105,10 @@ class Agent:
             runner, self.system.reboot,
             busy=lambda: self.wifi.job.running or self.tailscale.job.running)
         self.settings = SettingsManager(runner)
+        self.update = UpdateManager(  # D35: software updates over the network
+            runner, self.system.reboot,
+            busy=lambda: (self.wifi.job.running or self.tailscale.job.running
+                          or self.station.lock.locked))
         self.claims = ClaimStore(runner, commit_etc=self.storage.commit_etc)
         self.usb_addresses = UsbAddresses(runner)
         self.station = Station(runner, cfg, self.system.hostname())
@@ -211,6 +217,7 @@ def create_app(
         return {
             "agent_version": AGENT_VERSION,
             "image_version": paths.image_version(),
+            "software_version": weatherpi.__version__,  # agent 2.3.0 (D32)
             "hostname": agent.system.hostname(),
             "model": agent.system.model(),
             "serial": agent.system.serial(),
@@ -316,6 +323,8 @@ def create_app(
 
     @app.post("/v1/restore", dependencies=auth)
     def restore(backup: Annotated[UploadFile, File()]):
+        if (err := agent.update.blocking()) is not None:
+            raise err
         data = backup.file.read()
         return agent.station.restore(data)
 
@@ -339,8 +348,20 @@ def create_app(
 
     @app.post("/v1/system/maintenance", dependencies=auth)
     def set_maintenance(body: MaintenanceBody):
+        if (err := agent.update.blocking()) is not None:
+            raise err
         status, out = agent.storage.set_maintenance(body.enabled)
         return JSONResponse(out, status_code=status)
+
+    # ---------- software updates over the network (agent 2.4.0, D35) ----------
+
+    @app.get("/v1/system/update", dependencies=auth)
+    def get_update():
+        return agent.update.status()
+
+    @app.post("/v1/system/update", dependencies=auth, status_code=202)
+    def post_update(package: Annotated[UploadFile, File()]):
+        return agent.update.receive(package.file.read(MAX_UPLOAD + 1))
 
     # ---------- settings (D26) ----------
 

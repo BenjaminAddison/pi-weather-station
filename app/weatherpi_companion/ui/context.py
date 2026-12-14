@@ -35,6 +35,11 @@ class AppContext:
     update_checker: Callable[[], Any] | None = None
     #: the last successful check (an ``updates.UpdateInfo``), shared by the banner and Settings
     update_info: Any = None
+    #: D32/D33: makes a ``host.station_update.StationUpdateService`` (set by ``run()``); None
+    #: means no station updates from this copy (tests, unless they set a fake)
+    station_update: Callable[[], Any] | None = None
+    #: the newest ``pi-v*`` release found (a ``PiRelease``), once Settings has looked
+    pi_release: Any = None
 
     def go(self, section_id: str) -> None:
         if self.navigator is not None:

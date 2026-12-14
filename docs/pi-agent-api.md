@@ -16,8 +16,9 @@ The Companion app (client) and `weatherpi-agent` (server) are both built against
 Lets the app identify the Pi and its state. Contains no secrets.
 ```json
 {
-  "agent_version": "2.1.0",
+  "agent_version": "2.4.0",
   "image_version": "2026.10.19-1",
+  "software_version": "2.1.0",       // the Pi software (pi/weatherpi); agent 2.3.0+
   "hostname": "weatherpi",
   "model": "Raspberry Pi Zero W Rev 1.1",
   "serial": "00000000abcd1234",
@@ -27,6 +28,9 @@ Lets the app identify the Pi and its state. Contains no secrets.
   "clock_synced": false
 }
 ```
+`software_version` (agent 2.3.0, Pi software 2.1.0) is the version of the Pi software, which
+boot-partition updates (D32) change without changing `image_version`. Missing means older than
+2.1.0. The app shows it and compares it with the newest `pi-v*` release (D33).
 
 ### `POST /v1/claim` (USB-only, unclaimed only)
 ```json
@@ -187,6 +191,43 @@ The root filesystem is read-only in normal use (changes go to RAM and are lost a
 
 #### `POST /v1/system/maintenance` 🔒
 `{"enabled": true}` → `202` and the Pi reboots about 2 s later with a writable root. `{"enabled": false}` → `202`, and it reboots read-only again. Asking for the state it's already in → `200` with the GET body, no reboot. Works over USB and Tailscale. Errors: `409 busy` (a WiFi connect, Tailscale login or restore is running).
+
+### Software updates over the network (agent 2.4.0, D35, added 2026-12-14)
+
+The same update as the SD-card route (D32, D33), delivered over USB or Tailscale instead of on the card. The agent checks the package, puts its `weatherpi-update/` folder on the boot partition, arms `cmdline.txt` with the shared rules (`weatherpi.bootupdate.arm`) and reboots; from there it's the ordinary boot update: one extra boot with no network and the LED blinking fast (up to ~15 minutes), `cmdline.txt` restored first, then a normal start with the new software, or the old one if the update failed.
+
+#### `GET /v1/system/update` 🔒
+```json
+{
+  "software_version": "2.1.0",
+  "wireless": true,                  // this Pi trusts a signing key, so POST can work
+  "receiving": false,                // an upload is being checked or written right now
+  "update": {"state": "done", "id": "1a2b3c4d5e6f7a8b", "version": "2.2.0"},  // or null
+  "result": "OK",                    // "OK" | "FAILED (<why>)" | null
+  "log": "== WeatherPi update 2.2.0 ... =="   // or null
+}
+```
+`update` describes the `weatherpi-update/` folder on the boot partition, if there is one: `state` is its `STATE` (`armed`, `started`, `done`, `failed`, `cancelled`, or `new` when it has none yet), `version` comes from its `manifest.env`. `result` is the last `RESULT:` line of `weatherpi-update-log.txt` and `log` that file (its last 64 KiB). They describe the **last** update that ran, which can be an older one than `update` (e.g. while `armed`).
+
+#### `POST /v1/system/update` 🔒
+`multipart/form-data` with a `package` file: the update zip exactly as published (`WeatherPi-update-<version>.zip`, built by `tools/boot-update/make-update.ps1`). It must hold exactly one `weatherpi-update/` folder, at `<top>/files/weatherpi-update/` (the published layout) or at the top. → `202 {"version": "2.2.0", "id": "1a2b3c4d5e6f7a8b", "rebooting": true}`; the Pi reboots about 2 s later.
+
+Checks, all **before anything is written** to the boot partition:
+1. **Signature.** `manifest.env.sig` must be an SSH signature (`ssh-keygen -Y sign`, namespace `weatherpi-update`) of `manifest.env`, by a key listed for the principal `weatherpi-update` in the Pi's trusted-keys file (`/opt/weatherpi/weatherpi/agent/update-signers`, shipped with the Pi software). Checked with `ssh-keygen -Y verify`.
+2. **Every file.** `manifest.env`'s `WEATHERPI_UPDATE_SUMS_SHA256` must be the SHA-256 of `SHA256SUMS`, every file listed there must be in the zip with that hash, and every other file in the folder must be one of `SHA256SUMS`, `manifest.env`, `manifest.env.sig`. So the signature covers every file that's written.
+3. **Shape.** `start.sh`, `update.sh`, `WEATHERPI_UPDATE_VERSION` and `WEATHERPI_UPDATE_ID` present; no absolute paths, `..`, backslashes or links; at most 32 MiB uploaded, 128 MiB and 5000 files unpacked.
+4. **Version.** Not older than the running Pi software (the same version again is allowed, to repair).
+5. **State.** No update armed already (`cmdline.txt` armed or a folder in state `armed`), no WiFi connect or Tailscale login running, no backup or restore running, no other upload, enough free space on the boot partition.
+
+Then: write the folder as `weatherpi-update.new`, check it on disk against `SHA256SUMS`, swap it in for any earlier `weatherpi-update/` (whose `STATE` said it was finished), arm, reboot. If writing or arming fails, the new folder is removed and nothing is armed.
+
+Errors: `400 bad_package` (not a zip, layout, hashes, unlisted files, size, manifest), `403 bad_signature` (missing or not by a trusted key), `409 updates_not_enabled` (this Pi trusts no signing key yet, or `ssh-keygen` is missing), `409 older_version` (with `current` and `offered`), `409 update_pending`, `409 no_space`, `409 busy`, `500 internal` (writing or arming failed; nothing is left armed).
+
+**The `202` comes after arming**, so from then on `GET` shows this package's `id` in `update` until the next update. If the app loses the answer (the connection drops), it asks `GET`: this `id` in `update` means it arrived; another `id` (or `null`) with `receiving: false` means it didn't, and nothing changed.
+
+**While an update is being received or is armed**, `POST /v1/restore` and `POST /v1/system/maintenance` answer `409 busy` (receiving) or `409 update_pending` (armed): the reboot is moments away and must not be mixed with a database swap or a `cmdline.txt` change.
+
+Works over USB and Tailscale. The app backs up first (as D33 does), sends the package, then polls `GET /v1/system/update` (through the restarts, when the Pi doesn't answer) until `update.id` is this package's and its `state` is `done`, `failed` or `cancelled`; `done` counts only if `software_version` is the new version. Card updates (D32/D33) don't need a signature; only this endpoint does.
 
 ## Settings (agent 2.2.0, D26, added 2026-11-02)
 

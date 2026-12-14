@@ -257,7 +257,7 @@ def test_update_app_action_opens_the_releases_page(qtbot, app_data, monkeypatch)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
     p.handle_action(CheckResult(False, "agent_version_mismatch", "Needs a newer app.",
                                 action=Action.UPDATE_APP))
-    assert opened == ["https://github.com/BenjaminAddison/pi-weather-station/releases/latest"]
+    assert opened == ["https://github.com/BenjaminAddison/pi-weather-station/releases"]
 
 
 # --------------------------------------------------------------------------- help

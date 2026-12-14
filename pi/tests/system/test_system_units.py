@@ -14,6 +14,7 @@ EXPECTED_UNITS = {
     "weatherpi-backup.timer",
     "weatherpi-watchdog.service",
     "weatherpi-firstboot.service",
+    "weatherpi-bootupdate.service",
 }
 PY_MODULES = {"weatherpi.logger", "weatherpi.web", "weatherpi.agent"}
 FIRSTBOOT_DONE = "/var/lib/weatherpi/firstboot.done"
@@ -156,6 +157,16 @@ def test_firstboot():
     assert "DATA_DIR=/var/lib/weatherpi\n" in script
     assert 'DONE_FILE="$DATA_DIR/firstboot.done"' in script
     assert 'touch "$DONE_FILE"' in script
+
+
+def test_bootupdate_runs_before_the_services_and_only_with_an_update():
+    # D32: arms an update copied to the boot partition and reboots into it
+    s = unit("weatherpi-bootupdate.service")
+    assert one(s, "Service", "Type") == "oneshot"
+    assert one(s, "Service", "User") == "root"
+    assert one(s, "Unit", "ConditionPathExists") == "/boot/firmware/weatherpi-update/update.sh"
+    assert {"weatherpi-logger.service", "weatherpi-agent.service"} <= words(s, "Unit", "Before")
+    assert one(s, "Install", "WantedBy") == "multi-user.target"
 
 
 def test_nftables_dropin_does_not_flush_ruleset():

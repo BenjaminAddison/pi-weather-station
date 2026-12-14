@@ -204,3 +204,44 @@ def test_shell_hides_setup_steps_in_the_home_app(qtbot, app_data):
     win.show_section("tester")
     assert not win.steps.isHidden()
     win.close()
+
+
+# ---------------------------------------------------------------- on the USB cable, no WiFi
+
+
+def test_usb_without_wifi_offers_set_up_wifi(qtbot, app_data):
+    agent = FakeAgent()  # WiFi "disconnected"
+    sec = make_home(qtbot, app_data, agent, broken={"weatherpi.example.ts.net", "100.94.2.31"})
+    assert sec.values["link"].text() == "the USB cable"
+    assert not sec.usb_wifi_notice.isHidden() and not sec.usb_wifi_button.isHidden()
+    assert "isn't on WiFi" in sec.usb_wifi_notice.text()
+    got = []
+    sec.finished.connect(got.append)
+    sec.usb_wifi_button.click()
+    assert got == ["tester"]
+
+
+def test_usb_with_working_wifi_says_nothing(qtbot, app_data):
+    agent = FakeAgent()
+    agent.wifi_state, agent.wifi_ssid = "connected", "ExampleWiFi"
+    sec = make_home(qtbot, app_data, agent, broken={"weatherpi.example.ts.net", "100.94.2.31"})
+    assert sec.values["link"].text() == "the USB cable"
+    assert sec.usb_wifi_notice.isHidden() and sec.usb_wifi_button.isHidden()
+
+
+def test_tailscale_never_shows_the_usb_notice(qtbot, app_data):
+    sec = make_home(qtbot, app_data, FakeAgent())  # WiFi "disconnected", but via Tailscale
+    assert sec.values["link"].text() == "Tailscale"
+    assert sec.usb_wifi_button.isHidden()
+
+
+def test_offline_check_again_looks_again(qtbot, app_data, monkeypatch):
+    sec = make_home(qtbot, app_data, FakeAgent(),
+                    broken={"weatherpi.example.ts.net", "100.94.2.31", "usb"})
+    assert "try_usb" in sec.problems.codes()
+    calls = []
+    monkeypatch.setattr(sec, "refresh", lambda: calls.append(1))
+    row = sec.problems.row("try_usb")
+    assert row is not None and row.action_button.text() == "Check again"
+    row.action_button.click()
+    assert calls == [1]

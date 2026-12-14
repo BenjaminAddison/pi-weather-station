@@ -1,0 +1,156 @@
+{
+ "_comment": "cmdline.txt arming cases (D32): the Python module and the Windows script must give byte-identical results. 'kept' = the args left before the update args; 'bom' = the file starts with a UTF-8 BOM.",
+ "cases": [
+  {
+   "name": "read-only root (normal)",
+   "input": "overlayroot=tmpfs:recurse=0 console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA\n",
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA"
+   ]
+  },
+  {
+   "name": "maintenance mode (no overlay)",
+   "input": "console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA\n",
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA"
+   ]
+  },
+  {
+   "name": "CRLF",
+   "input": "overlayroot=tmpfs:recurse=0 console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA\r\n",
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA"
+   ]
+  },
+  {
+   "name": "BOM and CRLF (saved by Notepad)",
+   "input": "overlayroot=tmpfs:recurse=0 console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA\r\n",
+   "bom": true,
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA"
+   ]
+  },
+  {
+   "name": "no final newline",
+   "input": "overlayroot=tmpfs:recurse=0 console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA",
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA"
+   ]
+  },
+  {
+   "name": "extra args and raspi-config overlay",
+   "input": "overlayroot=tmpfs dwc_otg.lpm_enable=0 console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA quiet splash plymouth.ignore-serial-consoles\n",
+   "kept": [
+    "dwc_otg.lpm_enable=0",
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA",
+    "quiet",
+    "splash",
+    "plymouth.ignore-serial-consoles"
+   ]
+  },
+  {
+   "name": "tabs and double spaces",
+   "input": "overlayroot=tmpfs:recurse=0\t console=serial0,115200  console=tty1  root=PARTUUID=4e639091-02  rootfstype=ext4  fsck.repair=yes  rootwait  cfg80211.ieee80211_regdom=ZA  \n",
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA"
+   ]
+  },
+  {
+   "name": "only the first line counts",
+   "input": "overlayroot=tmpfs:recurse=0 console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA\nignored=1 second line\n",
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA"
+   ]
+  },
+  {
+   "name": "leftover Imager firstrun",
+   "input": "console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA systemd.run=/boot/firstrun.sh systemd.run_success_action=reboot systemd.unit=kernel-command-line.target\n",
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA"
+   ]
+  },
+  {
+   "name": "quoted argument kept whole",
+   "input": "overlayroot=tmpfs:recurse=0 console=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA foo=\"a b c\"\n",
+   "kept": [
+    "console=serial0,115200",
+    "console=tty1",
+    "root=PARTUUID=4e639091-02",
+    "rootfstype=ext4",
+    "fsck.repair=yes",
+    "rootwait",
+    "cfg80211.ieee80211_regdom=ZA",
+    "foo=\"a b c\""
+   ]
+  },
+  {
+   "name": "no root= argument",
+   "input": "console=tty1 rootwait\n",
+   "error": true
+  },
+  {
+   "name": "empty file",
+   "input": "",
+   "error": true
+  },
+  {
+   "name": "first line empty",
+   "input": "\nconsole=serial0,115200 console=tty1 root=PARTUUID=4e639091-02 rootfstype=ext4 fsck.repair=yes rootwait cfg80211.ieee80211_regdom=ZA\n",
+   "error": true
+  }
+ ]
+}

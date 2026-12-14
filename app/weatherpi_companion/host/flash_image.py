@@ -21,10 +21,15 @@ from pathlib import Path
 
 import httpx
 
-from .. import GITHUB_REPO
+from ..releases import (
+    APP_TAG_PREFIX,
+    RELEASES_API_URL,
+    ReleaseListError,
+    candidates,
+    fetch_releases,
+)
 from .flash_errors import FlashError
 
-LATEST_RELEASE_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 IMAGE_NAME_RE = re.compile(r"^weatherpi-(?P<version>[A-Za-z0-9._+-]+)\.img\.xz$")
 SHA_LINE_RE = re.compile(r"^\s*(?P<hex>[0-9a-fA-F]{64})(?:\s+\*?(?P<name>\S.*?))?\s*$")
 READ_CHUNK = 1024 * 1024
@@ -237,7 +242,7 @@ def xz_uncompressed_size(path: Path) -> int | None:
 
 @dataclass(frozen=True)
 class ReleaseImage:
-    """The image attached to the latest GitHub release."""
+    """The image attached to the newest app release (D33)."""
 
     tag: str
     name: str  # weatherpi-<v>.img.xz
@@ -252,7 +257,7 @@ class ReleaseImage:
 
 
 def parse_release(data: dict) -> ReleaseImage:
-    """Pick the image + checksum assets from a ``releases/latest`` answer.
+    """Pick the image + checksum assets from one release (GitHub JSON).
 
     Raises ``no_image_published`` when the release has no ``weatherpi-*.img.xz`` with a
     matching ``.sha256`` (newest version wins if there are several).
@@ -283,25 +288,22 @@ def _client(client: httpx.Client | None) -> httpx.Client:
 
 
 def latest_release(client: httpx.Client | None = None,
-                   url: str = LATEST_RELEASE_URL) -> ReleaseImage:
-    """Ask GitHub for the latest release's image. Raises FlashError (no release / offline)."""
-    c = _client(client)
+                   url: str = RELEASES_API_URL) -> ReleaseImage:
+    """The image from the highest published ``v*`` release that has one (D33: by tag, never
+    GitHub's "latest", which may be a ``pi-v*`` station update). Raises FlashError."""
     try:
-        r = c.get(url, headers={"Accept": "application/vnd.github+json"})
-    except httpx.HTTPError as exc:
-        raise FlashError("offline", f"GitHub: {exc}") from exc
-    finally:
-        if client is None:
-            c.close()
-    if r.status_code == 404:
-        raise FlashError("no_image_published", "no release on GitHub yet")
-    if r.status_code != 200:
-        raise FlashError("download_failed", f"GitHub API: HTTP {r.status_code}")
-    try:
-        data = r.json()
-    except ValueError as exc:
-        raise FlashError("download_failed", "GitHub API: not JSON") from exc
-    return parse_release(data if isinstance(data, dict) else {})
+        releases = fetch_releases(client, url)
+    except ReleaseListError as exc:
+        code = "offline" if exc.code == "offline" else "download_failed"
+        raise FlashError(code, f"GitHub: {exc}") from exc
+    found = candidates(releases, APP_TAG_PREFIX)
+    for data in found:
+        try:
+            return parse_release(data)
+        except FlashError:
+            continue  # e.g. a release with only the installer; try the next one down
+    raise FlashError("no_image_published",
+                     "no published v* release has a weatherpi-*.img.xz + .sha256")
 
 
 def download_release(release: ReleaseImage, images_dir: Path, *,

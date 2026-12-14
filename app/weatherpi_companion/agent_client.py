@@ -149,6 +149,8 @@ class AgentInfo:
     via: str
     time: str | None
     clock_synced: bool
+    #: the Pi software version (agent 2.3.0+; "" = older than Pi software 2.1.0)
+    software_version: str = ""
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -163,6 +165,7 @@ class AgentInfo:
             via=_s(d, "via", "") or "",
             time=_s(d, "time"),
             clock_synced=bool(d.get("clock_synced", False)),
+            software_version=_s(d, "software_version", "") or "",
             raw=d,
         )
 
@@ -374,6 +377,39 @@ class MaintenanceState:
                    overlay_on_next_boot=on_next,
                    maintenance=bool(d.get("maintenance", not on_next)),
                    rebooting=bool(d.get("rebooting", False)))
+
+
+@dataclass
+class UpdateStatus:
+    """``GET /v1/system/update`` (agent 2.4.0+, D35)."""
+
+    software_version: str
+    #: the station has an update key, so it takes updates over the network
+    wireless: bool
+    #: an upload is being checked or written right now
+    receiving: bool = False
+    #: the update folder on its boot partition: state (new|armed|started|done|failed|
+    #: cancelled), id and version; None when there is none
+    state: str | None = None
+    update_id: str = ""
+    version: str = ""
+    #: the last ``RESULT: ...`` line of the update log, e.g. "OK" or "FAILED at install"
+    result: str | None = None
+    log: str | None = None
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> UpdateStatus:
+        upd = _d(d.get("update"))
+        return cls(
+            software_version=_s(d, "software_version", "") or "",
+            wireless=bool(d.get("wireless", False)),
+            receiving=bool(d.get("receiving", False)),
+            state=_s(upd, "state") if upd else None,
+            update_id=_s(upd, "id", "") or "",
+            version=_s(upd, "version", "") or "",
+            result=_s(d, "result"),
+            log=_s(d, "log"),
+        )
 
 
 @dataclass
@@ -675,6 +711,24 @@ class AgentClient:
             )
         rows = data.get("rows") or {}
         return RestoreResult({str(k): int(v) for k, v in _d(rows).items()})
+
+    # -- software updates over the network (agent 2.4.0+, D35)
+
+    def update_status(self) -> UpdateStatus:
+        """Raises AgentError(status=404) on agents before 2.4.0 (no network updates)."""
+        return UpdateStatus.from_json(self._json("GET", "/v1/system/update"))
+
+    def send_update(self, zip_path: Path) -> dict[str, Any]:
+        """Upload a signed update package. The station checks it all before writing anything,
+        then answers 202 and restarts into the install a few seconds later."""
+        path = Path(zip_path)
+        with open(path, "rb") as fh:
+            return self._json(
+                "POST",
+                "/v1/system/update",
+                files={"package": (path.name, fh, "application/zip")},
+                timeout=TRANSFER_TIMEOUT,
+            )
 
     # -- system
 

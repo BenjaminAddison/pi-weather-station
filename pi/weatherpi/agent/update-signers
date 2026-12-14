@@ -1,0 +1,5 @@
+# Keys trusted to sign WeatherPi software updates sent over the network (D35).
+# ssh-keygen "allowed signers" format, one key per line:
+#   weatherpi-update namespaces="weatherpi-update" ssh-ed25519 AAAA... comment
+# With no key line here, the station refuses network updates (409 updates_not_enabled) and
+# can only be updated from its SD card. See docs/updating-from-the-sd-card.md "Signing".

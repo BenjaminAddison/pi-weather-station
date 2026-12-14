@@ -214,16 +214,39 @@ def test_export_csv_format(seeded):
     assert resp.headers["content-disposition"] == (
         'attachment; filename="weatherpi_24h_20261019-153000.csv"'
     )
-    assert resp.text.startswith("timestamp,temp_c,rain_tip\r\n")
+    assert resp.text.startswith("time,temp_c,rain_tip,timestamp_utc\r\n")
     rows = list(csv.reader(io.StringIO(resp.text)))
-    assert rows[0] == ["timestamp", "temp_c", "rain_tip"]
+    assert rows[0] == ["time", "temp_c", "rain_tip", "timestamp_utc"]
     body = rows[1:]
     temps = [r for r in body if r[1] != ""]
     rains = [r for r in body if r[2] != ""]
     assert len(temps) == 4 and all(r[2] == "" for r in temps)
-    assert len(rains) == 4 and all(r == [r[0], "", "1"] for r in rains)
-    assert [r[0] for r in body] == sorted(r[0] for r in body)
+    assert len(rains) == 4 and all(r == [r[0], "", "1", r[3]] for r in rains)
+    assert [r[3] for r in body] == sorted(r[3] for r in body)
     assert float(temps[-1][1]) == 10.0
+    # D34: the last reading was at 15:00Z = 17:00 in the test's UTC+2
+    assert temps[-1][0] == "2026-10-19 17:00:00"
+    assert datetime.fromisoformat(temps[-1][3]) == NOW - timedelta(minutes=30)
+
+
+def test_export_time_is_local_and_excel_friendly(db):
+    """The client's row (2026-12-14): 11:08:01.402061 UTC is 13:08:01 in South Africa."""
+    stored = datetime(2026, 12, 14, 11, 8, 1, 402061, tzinfo=UTC)
+    db.insert_temperature(stored, 29.875)
+    rows = list(csv.reader(io.StringIO(
+        client_for(db, clock=lambda: stored + timedelta(minutes=1))
+        .get("/api/export.csv?range=24h").text)))
+    assert rows[1] == ["2026-12-14 13:08:01", "29.875", "",
+                       "2026-12-14T11:08:01.402061+00:00"]
+
+
+def test_export_local_time_helper():
+    f = web_app.export_local_time
+    assert f("2026-12-14T11:08:01.402061+00:00", TZ) == "2026-12-14 13:08:01"
+    assert f("2026-12-14T23:30:00+00:00", TZ) == "2026-12-15 01:30:00"  # next local day
+    assert f("2026-12-14T11:08:01", TZ) == "2026-12-14 13:08:01"  # naive = UTC
+    assert f("not a time", TZ) == ""
+    assert f(None, TZ) == ""
 
 
 def test_export_all_and_unknown_range(seeded):

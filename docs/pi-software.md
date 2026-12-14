@@ -16,6 +16,8 @@ Everything here lives in `pi/` in the repo. The image build installs it to the p
 | `/run/weatherpi/wifi-connect.lock` | root | Exists while the agent applies a WiFi change; the watchdog skips recovery meanwhile |
 | `/etc/NetworkManager/system-connections/*.nmconnection` | root, 0600 (written by NM) | Saved WiFi networks (any number, agent 2.1.0), each with `connection.autoconnect-priority`; NM joins the best one in range. The USB gadget's two ethernet profiles live here too and are never listed as WiFi |
 | `/etc/weatherpi/image-version` | root | e.g. `2026.10.19-1` |
+| `/opt/weatherpi/weatherpi.prev/` | root | The code `install.sh` last replaced (kept for a manual rollback; D32) |
+| `/boot/firmware/weatherpi-update/` | root (FAT) | An update copied onto the card, with its `STATE`; `weatherpi-update-log.txt` and `cmdline.txt.weatherpi-backup` next to it (D32) |
 
 User **`main`** (uid 1000) is the owner's login: sudo, password locked until the claim. System user **`weatherpi`** (no login) runs the logger and dashboard, in group `gpio`.
 
@@ -37,8 +39,10 @@ pi/weatherpi/
 ├── __init__.py          __version__
 ├── config.py            load_config(), get_value(), CLI "python3 -m weatherpi.config <key>"
 ├── db.py                Database (WAL, synchronous=NORMAL, busy_timeout); tables below
+├── hw.py                sensor/LED adapters; is_valid_temp() (85 / -127 °C are not readings, D30)
 ├── logger.py            sensor loop (ported from v1 logger/weatherpi_logger.py)
-├── web/                 FastAPI dashboard (ported from v1 web/app.py + templates)
+├── web/                 FastAPI dashboard (ported from v1 web/app.py + templates); today's and
+│                        per-day min/max, daily-summary CSV (D30), clock notice (D31)
 └── agent/               FastAPI agent implementing docs/pi-agent-api.md
     ├── app.py           routes
     ├── auth.py          token, usb-only check, claim state
@@ -50,12 +54,16 @@ pi/weatherpi/
 
 There are no third-party imports beyond `fastapi`, `uvicorn`, `pydantic`, `jinja2` (dashboard templates), `python-multipart` (restore upload; apt `python3-python-multipart` 0.0.20 — NOT `python3-multipart`, which is a different library), `gpiozero`, `yaml` and the standard library (all apt packages, D10). `pydantic-settings` from v1's requirements isn't used, so it's dropped.
 
-**Hardware and OS abstraction:** hardware and system commands go through small adapters (`read_w1()`, `rain_button()`, `led()`, `run_nmcli()`, `run_tailscale()`). With `WEATHERPI_FAKE=1` they use in-memory fakes, so the logger, dashboard and agent are tested on a PC. These fakes are for automated tests only; manual testing is on the real Pi (D27).
+**Hardware and OS abstraction:** hardware and system commands go through small adapters (`read_w1()`, `rain_button()`, `led()`, `run_nmcli()`, `run_tailscale()`). With `WEATHERPI_FAKE=1` they use in-memory fakes, so the logger, dashboard and agent are tested on a PC. These fakes are for automated tests only; manual testing is on the real Pi (D27). The one dev-only exception is the dashboard on sample data (`tools/sample-dashboard.py`, `tools/staging/`; see D27).
 
 ### Database schema (unchanged from v1)
 - `temperature_readings(id INTEGER PK, timestamp TEXT, temp_c REAL)`
 - `rain_events(id INTEGER PK, timestamp TEXT)`
 - `status(key TEXT PK, value TEXT)` holds `last_alive`
+
+Timestamps are ISO 8601 text in **aware UTC** (`datetime.isoformat()`, e.g. `2026-12-11T08:15:00.123456+00:00`, no fraction when the microseconds are 0); v1 wrote the same format. Each temperature row is the average of the valid polls in one write window (D26, D30). Day boundaries for the dashboard are local midnights converted to UTC (D30).
+
+**Diagnostics:** `/opt/weatherpi/scripts/find-temp-spikes.sql` (read-only) lists rows from before 2.1.0 that look like an 85/−127 °C poll was averaged in: `sudo sqlite3 -readonly -header -column /var/lib/weatherpi/db/weatherpi.db < /opt/weatherpi/scripts/find-temp-spikes.sql`.
 
 ### config.yaml (v2 defaults)
 ```yaml
@@ -81,6 +89,7 @@ wifi:    {ping_target: "1.1.1.1", check_interval: 300}
 | `weatherpi-backup.service` + `.timer` | root | daily, `Persistent=true` |
 | `weatherpi-watchdog.service` | root | v1's `wifi_watchdog.sh`, never reboots |
 | `weatherpi-firstboot.service` | root | oneshot, skipped once `/var/lib/weatherpi/firstboot.done` exists: runs `rpi-usb-gadget on -f` only if the image's offline gadget setup is missing (then reboots once), `rfkill unblock wifi`, `ssh-keygen -A` if no host keys, creates the data dirs with the right owners (the logger creates the DB itself) |
+| `weatherpi-bootupdate.service` | root | oneshot at boot, only if `/boot/firmware/weatherpi-update/update.sh` exists: arms an update with a new id and reboots into it (D32, [updating-from-the-sd-card.md](updating-from-the-sd-card.md)) |
 | `nftables.service` | root | ruleset from `pi/nftables.conf` (see network roles) |
 | `rpi-usb-gadget-ics.service` | root | from the stock package |
 | `tailscaled.service` | root | from the Tailscale package, plus drop-in `tailscaled.service.d/weatherpi.conf` to disable auto-updates (D14) |
@@ -102,12 +111,16 @@ Implemented 2026-11-02 (W8) in `image/build.sh`, `pi/firstboot.sh`, `pi/scripts/
 | `tailscale/` | `/var/lib/tailscale` | Tailscale's node key and login |
 | `nm-connections/` | `/etc/NetworkManager/system-connections` | Saved WiFi networks (NM writes them itself). Firstboot copies the USB gadget profiles in |
 | `journal/` | `/var/log/journal` | The system log survives reboots. Pi OS ships `Storage=volatile`; our `journald.conf.d/weatherpi.conf` sets `Storage=persistent`, `SystemMaxUse=16M` |
-| `timesync/` | `/var/lib/systemd/timesync` | timesyncd's last-known time: the Pi has no RTC, so the clock starts from here |
+| `timesync/` | `/var/lib/systemd/timesync` | timesyncd's last-known time: the Pi has no RTC, so the clock starts from here. Saved every 60 s (`/etc/systemd/timesyncd.conf.d/50-weatherpi.conf`, D31) |
 | `main-ssh/` | `/home/main/.ssh` | The app's SSH key (`authorized_keys`) |
 
 **Rare `/etc` changes** (the owner's password in `/etc/shadow`, the sshd password drop-in, `/etc/localtime` and `/etc/timezone` from the claim) can't be bind-mounted, because the tools replace those files by renaming them. The agent writes them as now, then runs **`weatherpi-commit-etc <path>...`**: it remounts `/media/root-ro` read-write, copies those files across, `sync`s, and remounts it read-only. This only happens at claim, recover, password change and timezone change. With the overlay off it does nothing.
 
-**Maintenance mode** (`POST /v1/system/maintenance`): removes `overlayroot=tmpfs` from `cmdline.txt` (or adds it back) and reboots. While it's on, the root is an ordinary writable filesystem for `apt upgrade`, redeploying `/opt/weatherpi`, or debugging. `/v1/diagnostics` and the app's home screen show the state, and the home screen reminds the owner while it's on.
+**Maintenance mode** (`POST /v1/system/maintenance`): removes `overlayroot=tmpfs` from `cmdline.txt` (or adds it back; written as temp file → rename → sync, `weatherpi.fsutil.write_atomic`, so a power cut can't truncate it) and reboots. While it's on, the root is an ordinary writable filesystem for `apt upgrade`, redeploying `/opt/weatherpi`, or debugging. `/v1/diagnostics` and the app's home screen show the state, and the home screen reminds the owner while it's on.
+
+**Updates from the SD card (D32):** an update boot works the same way for one boot: `cmdline.txt` loses `overlayroot=` and gains a `systemd.run=` that first puts the saved original back, then runs the update's `update.sh` (both via `start.sh`, `systemd.run=` at the end of the line) (`install.sh --no-restart`, database untouched and checked, log on the boot partition). Design, the Windows script and the dry-run checklist: [updating-from-the-sd-card.md](updating-from-the-sd-card.md).
+
+**Updates over the network (D35, 2.1.0 / agent 2.4.0):** `POST /v1/system/update` puts the same update folder on the boot partition after checking its signature against `/opt/weatherpi/weatherpi/agent/update-signers`, arms it with the same rules and reboots into the boot update above; `GET /v1/system/update` reads its `STATE` and log back. `/boot/firmware` is therefore also written by this endpoint.
 
 **RAM, swap and background timers:** the overlay's upper layer is a tmpfs (~213 MB) on a 512 MB Pi Zero W. Three things keep it from starving RAM or triggering the BCM2835 hardware watchdog (found during M6 hardware testing):
 

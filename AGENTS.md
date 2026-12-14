@@ -40,7 +40,7 @@ When you add a secret anywhere (a new token, key or password field), add its nam
 ### Tests and checks
 
 ```powershell
-ruff check pi app
+ruff check pi app tools
 $env:WEATHERPI_FAKE=1; pytest pi\tests     # Pi software against in-memory fakes
 pytest app\tests                           # app (Qt tests run offscreen)
 ```

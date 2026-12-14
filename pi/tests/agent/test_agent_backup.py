@@ -54,7 +54,7 @@ def test_backup_contents(claimed, root):
         db_bytes = tar.extractfile("weatherpi.db").read()
     assert manifest["format"] == 1
     assert manifest["hostname"] == "weatherpi"
-    assert manifest["agent_version"] == "2.2.0"
+    assert manifest["agent_version"] == "2.4.0"
     assert manifest["rows"] == {"temperature_readings": 5, "rain_events": 3}
     assert set(manifest) >= {"created_at", "image_version"}
     copy = root / "copy.db"

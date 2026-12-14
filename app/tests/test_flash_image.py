@@ -181,10 +181,11 @@ def test_latest_release_ok_404_error_offline():
 
     def ok(req):
         seen.append(req)
-        return httpx.Response(200, json=data)
+        return httpx.Response(200, json=[data])
 
     assert fi.latest_release(api_client(ok)).version == "1"
-    assert seen[0].url.path == "/repos/BenjaminAddison/pi-weather-station/releases/latest"
+    # D33: the release list, never releases/latest (which may be a pi-v* station update)
+    assert seen[0].url.path == "/repos/BenjaminAddison/pi-weather-station/releases"
     for status, code in ((404, "no_image_published"), (500, "download_failed")):
         with pytest.raises(FlashError) as e:
             fi.latest_release(api_client(lambda req, s=status: httpx.Response(s)))
@@ -330,3 +331,30 @@ def test_download_checksum_http_error(tmp_path):
     with pytest.raises(FlashError) as e:
         fi.download_release(srv.release, tmp_path, client=client)
     assert e.value.code == "download_failed"
+
+
+IMG = ["weatherpi-2026.12.01-1.img.xz", "weatherpi-2026.12.01-1.img.xz.sha256"]
+
+
+def test_latest_release_picks_by_tag_not_by_latest():
+    releases = [
+        # newest first, as GitHub lists them: a station update marked "latest" by mistake
+        {**release_json(["WeatherPi-update-2.1.0.zip", "WeatherPi-update-2.1.0.zip.sha256"],
+                        tag="pi-v2.1.0")},
+        {**release_json(IMG, tag="v0.4.0"), "draft": True},
+        {**release_json(IMG, tag="v0.3.1"), "prerelease": True},
+        release_json(["WeatherPi-Companion-Setup-0.3.0.exe"], tag="v0.3.0"),  # no image
+        release_json(IMG, tag="v0.2.10"),
+        release_json(["weatherpi-old.img.xz", "weatherpi-old.img.xz.sha256"], tag="v0.2.9"),
+    ]
+    client = api_client(lambda req: httpx.Response(200, json=releases))
+    rel = fi.latest_release(client)
+    assert rel.tag == "v0.2.10" and rel.version == "2026.12.01-1"  # 0.2.10 > 0.2.9 (numeric)
+
+
+def test_latest_release_without_any_image():
+    releases = [release_json(IMG, tag="pi-v2.1.0"), {**release_json(IMG, tag="v1"),
+                                                      "draft": True}]
+    with pytest.raises(FlashError) as e:
+        fi.latest_release(api_client(lambda req: httpx.Response(200, json=releases)))
+    assert e.value.code == "no_image_published"

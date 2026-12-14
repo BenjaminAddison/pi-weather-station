@@ -50,8 +50,16 @@ def _text(value: bytes | str | None) -> str:
     return value
 
 
+def _out(value: bytes | str | None) -> str:
+    """Command output as text with universal newlines (what text=True used to give)."""
+    return _text(value).replace("\r\n", "\n").replace("\r", "\n")
+
+
 class RealRunner:
-    """subprocess.run with a fixed C locale (stable, parseable output)."""
+    """subprocess.run with a fixed C locale (stable, parseable output).
+
+    ``input`` goes to the command as UTF-8 bytes exactly as given (no newline translation on
+    any platform: signed data must arrive byte for byte, D35); output is decoded as UTF-8."""
 
     def __init__(self) -> None:
         self._env = dict(os.environ, LC_ALL="C.UTF-8", LANG="C.UTF-8")
@@ -61,9 +69,8 @@ class RealRunner:
         try:
             proc = subprocess.run(
                 args,
-                input=input,
+                input=None if input is None else input.encode("utf-8"),
                 capture_output=True,
-                text=True,
                 timeout=timeout,
                 env=self._env,
                 check=False,
@@ -71,12 +78,13 @@ class RealRunner:
         except FileNotFoundError:
             return Result(127, "", f"{args[0]}: command not found")
         except subprocess.TimeoutExpired as exc:
-            return Result(-1, _text(exc.stdout), _text(exc.stderr), timed_out=True)
+            return Result(-1, _out(exc.stdout), _out(exc.stderr), timed_out=True)
         except OSError as exc:
             return Result(126, "", f"{args[0]}: {exc}")
+        stdout, stderr = _out(proc.stdout), _out(proc.stderr)
         if proc.returncode != 0:
-            log.debug("%s -> %s: %s", args[0], proc.returncode, proc.stderr.strip()[:200])
-        return Result(proc.returncode, proc.stdout, proc.stderr)
+            log.debug("%s -> %s: %s", args[0], proc.returncode, stderr.strip()[:200])
+        return Result(proc.returncode, stdout, stderr)
 
 
 def default_runner() -> Runner:

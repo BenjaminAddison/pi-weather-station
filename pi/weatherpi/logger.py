@@ -4,7 +4,9 @@ Ported from v1 ``logger/weatherpi_logger.py``. Run with ``python3 -m weatherpi.l
 
 * Temperature is polled every ``temp.poll_interval`` seconds; every ``temp.write_interval``
   seconds the average of the valid readings since the last write is stored. A missing sensor
-  (``None`` readings) is logged once and never crashes the loop.
+  (``None`` readings) is logged once and never crashes the loop. DS18B20 sentinel values
+  (85 °C power-on reset, -127 °C lost probe; ``hw.is_valid_temp``) are dropped before
+  averaging, because one of them averaged in shifts the stored value by several degrees (D30).
 * Every rain-bucket tip is stored as one ``rain_events`` row (UTC timestamp).
 * ``status.last_alive`` is written at startup and every ``logger.heartbeat_interval`` seconds.
 * SIGTERM / SIGINT stop the loop cleanly.
@@ -69,7 +71,8 @@ class Logger:
         self.temp_buffer: list[float] = []
         self._last_write = 0.0
         self._last_heartbeat = 0.0
-        self._sensor_ok: bool | None = None  # None = not read yet; only log on changes
+        # "ok" | "missing" | "invalid"; None = not read yet. Only changes are logged.
+        self._sensor_state: str | None = None
         self._started = False
 
     # ---------- lifecycle ----------
@@ -143,14 +146,22 @@ class Logger:
         except Exception:
             log.exception("Temperature read failed")
             temp = None
-        ok = temp is not None
-        if ok != self._sensor_ok:
-            if ok:
+        if temp is None:
+            state = "missing"
+        elif not hw.is_valid_temp(temp):
+            state = "invalid"
+        else:
+            state = "ok"
+        if state != self._sensor_state:
+            if state == "ok":
                 log.info("Temperature sensor reading OK (%.2f C)", temp)
-            else:
+            elif state == "missing":
                 log.warning("Temperature sensor not found or unreadable; skipping readings")
-            self._sensor_ok = ok
-        if ok:
+            else:
+                log.warning("Temperature sensor gave %.1f C (not a real reading); skipping it",
+                            temp)
+            self._sensor_state = state
+        if state == "ok":
             self.temp_buffer.append(temp)
 
     def _flush_temperature(self, now: float) -> None:

@@ -78,16 +78,18 @@ def test_check_for_update_asks_github_without_personal_data():
 
     def handler(req: httpx.Request) -> httpx.Response:
         seen.append(req)
-        return httpx.Response(200, json=RELEASE)
+        return httpx.Response(200, json=[RELEASE])
 
     info = check_for_update("0.2.1", client=client_for(handler))
     assert info.available and info.latest == "0.2.2"
-    assert seen[0].url.path.endswith("/releases/latest") and seen[0].method == "GET"
+    # D33: the release list, not releases/latest (which may be a pi-v* station update)
+    assert seen[0].url.path.endswith("/releases") and seen[0].method == "GET"
+    assert set(seen[0].headers) & {"cookie", "authorization"} == set()
 
 
 def test_check_for_update_up_to_date():
     info = check_for_update("0.2.2", client=client_for(lambda r: httpx.Response(200,
-                                                                               json=RELEASE)))
+                                                                               json=[RELEASE])))
     assert not info.available
 
 
@@ -96,6 +98,8 @@ def test_check_for_update_up_to_date():
     lambda r: httpx.Response(403, json={"message": "API rate limit exceeded"}),
     lambda r: httpx.Response(200, text="<html>"),
     lambda r: httpx.Response(200, json=["not", "a", "release"]),
+    lambda r: httpx.Response(200, json=RELEASE),  # one release, not a list
+    lambda r: httpx.Response(200, json=[]),  # nothing published yet
 ])
 def test_check_for_update_errors(handler):
     with pytest.raises(UpdateCheckError):
@@ -108,3 +112,21 @@ def test_check_for_update_offline():
 
     with pytest.raises(UpdateCheckError):
         check_for_update("0.2.1", client=client_for(refuse))
+
+
+def test_check_for_update_takes_the_highest_v_tag():
+    def rel(tag, **extra):
+        return {**RELEASE, "tag_name": tag, "html_url": f"https://x/{tag}", **extra}
+
+    releases = [rel("pi-v2.1.0"), rel("v0.4.0", draft=True), rel("v0.3.1", prerelease=True),
+                rel("v0.2.10"), rel("v0.3.0"), rel("weatherpi-image-1")]
+    info = check_for_update("0.2.2", client=client_for(lambda r: httpx.Response(200,
+                                                                               json=releases)))
+    assert info.latest == "0.3.0" and info.url == "https://x/v0.3.0" and info.available
+
+
+def test_only_pi_releases_means_no_app_update():
+    releases = [{**RELEASE, "tag_name": "pi-v2.1.0"}]
+    with pytest.raises(UpdateCheckError):
+        check_for_update("0.2.2", client=client_for(lambda r: httpx.Response(200,
+                                                                            json=releases)))

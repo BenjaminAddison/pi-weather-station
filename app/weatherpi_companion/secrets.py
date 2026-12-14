@@ -301,6 +301,10 @@ class StationProfile:
     ssh_host_key: str | None = None  # "ssh-ed25519 AAAA..." seen at claim (trust on first use)
     setup_complete: bool = False
     last_backup_at: str | None = None
+    #: a network update was sent (D35): when (ISO 8601 UTC) and which version; cleared once
+    #: it has finished, so the home screen says "updating" instead of "offline" meanwhile
+    update_sent_at: str | None = None
+    update_sent_version: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

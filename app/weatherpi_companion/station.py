@@ -5,6 +5,7 @@ fetch its status, explain why it's offline, and build the AI help pack.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -18,8 +19,10 @@ from .agent_client import (
     AgentError,
     AgentInfo,
     MaintenanceState,
+    RestoreResult,
     SensorsLive,
     StationSettings,
+    UpdateStatus,
     WifiStatus,
     parse_time,
 )
@@ -32,6 +35,16 @@ from .secrets import StationProfile, StationSecrets, StationStore
 PROBE_TIMEOUT = 4.0
 #: how often the home screen may try to start Tailscale on this PC (seconds)
 TAILSCALE_START_EVERY = 120.0
+#: how long to wait for the WeatherPi to stop answering after "shut down"
+SHUTDOWN_WAIT_S = 90.0
+#: after sending an update over the network (D35): how long it may take to restart, install
+#: (about 15 minutes on a Pi Zero W), restart again and answer
+UPDATE_WAIT_S = 40 * 60.0
+#: how often to look for it meanwhile
+UPDATE_POLL_S = 15.0
+UPDATING_MESSAGE = (
+    "The WeatherPi is installing a software update and restarting. Leave it plugged in: "
+    "don't unplug it or take its card out. It's back in about 20 minutes.")
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +54,40 @@ class Connection:
     client: AgentClient
     via: str  # "tailscale" | "usb"
     info: AgentInfo
+
+
+@dataclass
+class UpdateOutcome:
+    """How a network update ended, as far as the app could tell (D35).
+
+    ``state``: "done" (installed: ``software_version`` is the new one), "failed" (the
+    station started its old software again; ``result`` and ``log`` say why), "cancelled"
+    (the station skipped it), "not_received" (it answers, and the update never reached it:
+    nothing changed), "timeout" (not back, or not finished, within UPDATE_WAIT_S),
+    "stopped" (the owner closed the window; the station carries on by itself)."""
+
+    state: str
+    software_version: str = ""
+    result: str | None = None
+    log: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.state == "done"
+
+
+def update_outcome(status: UpdateStatus, update_id: str, version: str
+                   ) -> UpdateOutcome | None:
+    """The outcome once the station reports on *this* update (matched by id), else None
+    (still to come: it hasn't restarted yet, or is installing)."""
+    if status.update_id != update_id or status.state not in ("done", "failed", "cancelled"):
+        return None
+    if status.state == "done" and status.software_version != version:
+        # finished, but it isn't running the new version: count it as failed
+        return UpdateOutcome("failed", status.software_version,
+                             status.result or "finished but still on the old version",
+                             status.log)
+    return UpdateOutcome(status.state, status.software_version, status.result, status.log)
 
 
 @dataclass
@@ -144,8 +191,9 @@ def diagnose_offline(
                 ago = _ago(peer.last_seen, now)
                 out.append(CheckResult(False, "pi_offline", "Your WeatherPi is offline"
                                        + (f" (last seen {ago})" if ago else "")
-                                       + ". Check it has power. If your WiFi changed, plug in "
-                                       "the USB cable and use Change WiFi.",
+                                       + ". Check it has power. If it has moved or its WiFi "
+                                       "has changed, it needs the USB cable to get back onto "
+                                       "WiFi.",
                                        peer.last_seen or "", Action.PLUG_IN,
                                        {"last_seen": peer.last_seen}))
             else:
@@ -157,12 +205,23 @@ def diagnose_offline(
     if plugged and usb is not None:
         if usb.connected:
             out.append(CheckResult(True, "usb_connected", "The WeatherPi is connected by USB "
-                                   "cable, so you can fix its WiFi now."))
+                                   "cable. Click Refresh to connect to it."))
         else:
             out.append(CheckResult(False, f"usb_{usb.state.value}", "The WeatherPi seems to be "
                                    "plugged in by USB but isn't answering yet.", usb.detail,
                                    Action.WAIT))
+    else:
+        # the cable always works: no internet or Tailscale needed on either side (D23)
+        out.append(CheckResult(False, "try_usb", TRY_USB_MESSAGE, action=Action.PLUG_IN))
     return out
+
+
+#: shown whenever the station can't be reached and the cable isn't plugged in
+TRY_USB_MESSAGE = (
+    "Can't get it back online from here? Connect it to this computer with its USB cable: "
+    "first unplug its power supply from the port marked PWR, then plug the cable into the "
+    "port marked USB (the cable powers it). This app finds it over the cable in about a "
+    "minute, even without internet, and you can then set up its WiFi.")
 
 
 def _ago(iso: str | None, now: datetime) -> str | None:
@@ -216,9 +275,9 @@ class StationMonitor:
         return self.conn.client if self.conn else None
 
     def drop(self) -> None:
-        if self.conn is not None:
-            self.conn.client.close()
-            self.conn = None
+        conn, self.conn = self.conn, None  # one read: another thread may drop it too
+        if conn is not None:
+            conn.client.close()
 
     def ensure_tailscale(self) -> str | None:
         """Start Tailscale on this PC if it didn't start by itself (it sometimes doesn't
@@ -257,6 +316,9 @@ class StationMonitor:
                     wifi = None
                 via = info.via or (self.conn.via if self.conn else None)
                 self._remember(info)
+                sent = self.profile.update_sent_version
+                if sent and info.software_version == sent:
+                    self._clear_updating()  # back with the new version
                 return StationStatus(True, via, info, sensors, wifi)
             except AgentError as exc:
                 self.drop()
@@ -267,6 +329,9 @@ class StationMonitor:
                         "to reconnect.", str(exc), Action.RECOVER)])
                 if attempt == 1:
                     break
+        if self.updating():
+            return StationStatus(False, error="updating", diagnosis=[CheckResult(
+                False, "updating", UPDATING_MESSAGE)])
         return StationStatus(False, error="unreachable",
                              diagnosis=diagnose_offline(self.profile, self.env))
 
@@ -289,6 +354,139 @@ class StationMonitor:
         if check.ok:
             self.store.update_profile(last_backup_at=check.manifest.get("created_at"))
         return check
+
+    def restore(self, path: Path) -> RestoreResult:
+        """Put a backup's readings back (``POST /v1/restore``) after checking the file here
+        first: e.g. after re-flashing the card. Raises ``backups.RestoreRefused`` or
+        AgentError. Only the database comes back; settings come from setup."""
+        return backups.restore_backup(self._require_client(), path)
+
+    def shutdown(self) -> None:
+        """Ask the WeatherPi to shut down cleanly (``POST /v1/system/shutdown``; every agent
+        version has it). It answers first, then powers off a few seconds later."""
+        self._require_client().shutdown()
+
+    def wait_until_off(self, timeout: float = SHUTDOWN_WAIT_S,
+                       every: float = 3.0) -> bool:
+        """After :meth:`shutdown`: True once the WeatherPi stops answering, False if it still
+        answers after ``timeout`` seconds. Its network goes down a few seconds before the
+        power does, so the owner is still told to wait for the green light to go out."""
+        sleep = self.env.sleep or time.sleep
+        end = self.env.clock() + timeout
+        while True:
+            sleep(every)
+            client = self.conn.client if self.conn is not None else None
+            if client is None:
+                return True
+            try:
+                client.info()
+            except AgentError:
+                self.drop()
+                return True
+            if self.env.clock() >= end:
+                return False
+
+    # -- software updates over the network (D35)
+
+    def update_status(self) -> UpdateStatus | None:
+        """None when the WeatherPi's software can't take updates over the network (agent
+        before 2.4.0: no such endpoint)."""
+        try:
+            return self._require_client().update_status()
+        except AgentError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def _own_connection(self) -> Connection | None:
+        """A connection of its own, not ``self.conn``: the home screen's refresh closes that
+        one when a request fails, which would cut an upload off half way."""
+        token = self.secrets.api_token if self.secrets else None
+        return connect(self.profile, token, self.env.client_factory)
+
+    def send_update(self, zip_path: Path, version: str) -> dict[str, Any]:
+        """Upload the package (``POST /v1/system/update``). Raises AgentError when the station
+        refuses it; then nothing was changed on it. On success it restarts by itself."""
+        conn = self._own_connection()
+        if conn is None:
+            raise AgentError("unreachable", "The WeatherPi isn't reachable")
+        try:
+            result = conn.client.send_update(zip_path)
+        except AgentError as exc:
+            if exc.status == 0:  # cut off: it may have arrived; wait_for_update finds out
+                self._mark_updating(version)
+            raise
+        finally:
+            conn.client.close()
+            self.drop()  # it restarts: the home screen reconnects afterwards
+        self._mark_updating(version)
+        return result
+
+    def _mark_updating(self, version: str) -> None:
+        self.store.update_profile(update_sent_at=datetime.now(UTC).isoformat(timespec="seconds"),
+                                  update_sent_version=version)
+
+    def _clear_updating(self) -> None:
+        if self.profile.update_sent_at is not None:
+            self.store.update_profile(update_sent_at=None, update_sent_version=None)
+
+    def updating(self, now: datetime | None = None) -> bool:
+        """A network update was sent less than UPDATE_WAIT_S ago and hasn't been seen to
+        finish: the WeatherPi may be installing it (and not answering), so don't send the
+        owner to unplug it."""
+        sent = parse_time(self.profile.update_sent_at)
+        if sent is None:
+            return False
+        age = ((now or datetime.now(UTC)) - sent).total_seconds()
+        return 0 <= age < UPDATE_WAIT_S
+
+    def wait_for_update(self, update_id: str, version: str, *,
+                        timeout: float = UPDATE_WAIT_S, every: float = UPDATE_POLL_S,
+                        progress: Callable[[str, float], None] | None = None,
+                        cancelled: Callable[[], bool] | None = None) -> UpdateOutcome:
+        """After :meth:`send_update`: follow the station through its restarts until it
+        reports on the update. ``progress(phase, elapsed)``: "restarting" (still answering
+        before its restart), "installing" (not answering) or "checking" (answering again,
+        not finished yet). Never raises for a station that doesn't answer."""
+        sleep = self.env.sleep or time.sleep
+        start = self.env.clock()
+        conn: Connection | None = None
+        try:
+            while True:
+                elapsed = self.env.clock() - start
+                if cancelled is not None and cancelled():
+                    return UpdateOutcome("stopped")
+                if elapsed >= timeout:
+                    return UpdateOutcome("timeout")
+                phase = "installing"
+                try:
+                    if conn is None:
+                        conn = self._own_connection()
+                    if conn is not None:
+                        status = conn.client.update_status()
+                        outcome = update_outcome(status, update_id, version)
+                        if outcome is not None:
+                            self._remember(conn.client.info())
+                            self._clear_updating()
+                            return outcome
+                        if status.update_id != update_id and not status.receiving:
+                            # it arms the update before it answers the upload, so its folder
+                            # would be ours by now: the upload never arrived whole
+                            self._clear_updating()
+                            return UpdateOutcome("not_received", status.software_version)
+                        phase = "restarting" if status.state == "armed" else "checking"
+                except AgentError as exc:
+                    if conn is not None:
+                        conn.client.close()
+                        conn = None
+                    if exc.status == 401:  # shouldn't happen: the token lives on /data
+                        raise
+                if progress is not None:
+                    progress(phase, elapsed)
+                sleep(every)
+        finally:
+            if conn is not None:
+                conn.client.close()
 
     def _require_client(self) -> AgentClient:
         client = self.client()

@@ -1,0 +1,43 @@
+name: weatherpi
+
+# DEV ONLY (D27): internal staging of the WeatherPi dashboard on sample data, until the
+# test Pi arrives. Not part of the product. Runs as the stack user 'weatherpi' (.env).
+#
+# Reached only through the Caddy stack at http://weatherpi.home (LAN and tailnet; Caddy
+# refuses other clients). No port is published on the host.
+#
+# The real dashboard + the real logger loop with a fake probe (85 / -127 polls included):
+# a new reading every SAMPLE_WRITE_INTERVAL seconds, and the "clock not set" notice flips
+# every SAMPLE_FLIP_CLOCK_MINUTES. Reset the sample data: ./reset-sample-data.sh
+
+services:
+  weatherpi-staging:
+    build:
+      context: ./src
+      dockerfile: tools/staging/Dockerfile
+    image: weatherpi-staging:dev
+    container_name: weatherpi-staging
+    user: "${STACK_UID}:${STACK_GID}"
+    environment:
+      TZ: "${TZ}"
+      SAMPLE_TZ: Africa/Johannesburg       # the station's day ("today")
+      SAMPLE_DAYS: "14"
+      SAMPLE_WRITE_INTERVAL: "60"          # live readings every minute (the Pi: 300)
+      SAMPLE_CACHE_TTL: "60"               # the Pi: 300
+      SAMPLE_HISTORY_INTERVAL: "300"       # seeded history like the Pi stores it
+      SAMPLE_FLIP_CLOCK_MINUTES: "20"
+    volumes:
+      - ./data:/data                       # sample DB + the clock flag (WEATHERPI_ROOT)
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - proxy
+    restart: unless-stopped
+
+networks:
+  proxy:
+    external: true                         # the Caddy stack's network

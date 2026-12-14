@@ -25,6 +25,15 @@
   .chart { background: white; border-radius: 0.75rem; padding: 0.5rem; margin-bottom: 0.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
   .chart canvas { max-height: 180px; }
   .alert { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 0.5rem; border-radius: 0.5rem; margin-bottom: 0.5rem; display: none; font-size: 0.875rem; }
+  .notice { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 0.5rem; border-radius: 0.5rem; margin-bottom: 0.5rem; display: none; font-size: 0.875rem; }
+  .today { background: white; border-radius: 0.75rem; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); font-size: 0.95rem; text-align: center; line-height: 1.6; }
+  .today .label { display: inline; margin-right: 0.35rem; }
+  .today .sep { color: #bbb; margin: 0 0.2rem; }
+  .today .min { color: #0e7490; font-weight: 600; }
+  .today .max { color: #c2410c; font-weight: 600; }
+  .today .range { font-weight: 600; }
+  .today .at { color: #666; }
+  .today span.item { white-space: nowrap; }
   @media (max-width: 480px) {
     .cards { grid-template-columns: 1fr; }
     .value { font-size: 1.75rem; }
@@ -45,9 +54,11 @@
         <option value="all">All time</option>
       </select>
       <a id="csvDownload" href="/api/export.csv?range=24h">Download CSV</a>
+      <a id="dailyCsvDownload" href="/api/daily.csv?range=24h" title="One row per day: date, min, max and range">Daily CSV</a>
     </div>
   </div>
   <div id="alert" class="alert">Logger is offline or stale.</div>
+  <div id="clockNotice" class="notice">The station's clock hasn't been set from the internet since it last started, so times and today's figures may be off until it reconnects.</div>
   <div class="cards">
     <div class="card">
       <div class="value" id="temp">--</div>
@@ -59,6 +70,12 @@
       <div class="unit" id="rainUnit">mm</div>
       <div class="label">Rain Today</div>
     </div>
+  </div>
+  <div class="today" id="today" aria-live="polite">
+    <span class="label">Today</span>
+    <span class="item">Min <span class="min" id="todayMin">—</span><span class="at" id="todayMinAt"></span></span><span class="sep">·</span>
+    <span class="item">Max <span class="max" id="todayMax">—</span><span class="at" id="todayMaxAt"></span></span><span class="sep">·</span>
+    <span class="item">Range <span class="range" id="todayRange">—</span></span>
   </div>
   <div class="chart">
     <canvas id="tempChart"></canvas>
@@ -81,6 +98,8 @@ try {
   const saved = localStorage.getItem('weatherpi.range');
   if (RANGES.includes(saved)) rangeEl.value = saved;
 } catch (e) { /* storage blocked: start on 24h */ }
+const linked = new URLSearchParams(location.search).get('range');  // e.g. /?range=7d
+if (RANGES.includes(linked)) rangeEl.value = linked;
 
 // Time unit for the charts' x-axis ticks and rain bars: hours for a day, days for a week or a
 // month, and for "all" days up to about three months, then months.
@@ -120,6 +139,72 @@ function fmtFull(ms) {
     d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
 }
 
+// ---- Today's min / max / range and the per-day lines (D30) ----
+const MAX_COLOR = '#ea580c', MIN_COLOR = '#0891b2';
+const fmtC = v => v == null ? '—' : v.toFixed(1) + ' °C';
+
+// "Min 11.4 °C at 05:40 · Max 27.9 °C at 14:15 · Range 16.5 °C"; "—" before the first reading.
+function showToday(t) {
+  const has = !!t && t.count > 0;
+  document.getElementById('todayMin').textContent = has ? fmtC(t.min_c) : '—';
+  document.getElementById('todayMinAt').textContent = has ? ' at ' + t.min_time : '';
+  document.getElementById('todayMax').textContent = has ? fmtC(t.max_c) : '—';
+  document.getElementById('todayMaxAt').textContent = has ? ' at ' + t.max_time : '';
+  document.getElementById('todayRange').textContent = has ? fmtC(t.range_c) : '—';
+}
+
+// Each day's min (or max) as a flat step from its local midnight to the next, clipped to the
+// chart's window. Consecutive days join with a vertical step; a day without readings is a gap.
+function dayLine(days, key, start, end) {
+  const pts = [];
+  let prevEnd = null;
+  for (const d of days) {
+    const s = Math.max(Date.parse(d.start), start), e = Math.min(Date.parse(d.end), end);
+    if (d[key] == null || e <= s) continue;
+    if (prevEnd !== null && s > prevEnd) pts.push({ x: (prevEnd + s) / 2, y: null });
+    pts.push({ x: s, y: d[key] }, { x: e, y: d[key] });
+    prevEnd = e;
+  }
+  return pts;
+}
+
+// Writes each day's value above (max) or below (min) its step, where the step is wide enough.
+const dayLabels = {
+  id: 'dayLabels',
+  afterDatasetsDraw(chart) {
+    const { ctx, scales: { x, y } } = chart;
+    chart.data.datasets.forEach((ds, i) => {
+      if (!ds.dayLabel || !chart.isDatasetVisible(i)) return;
+      const above = ds.dayLabel === 'max';
+      ctx.save();
+      ctx.font = '600 10px sans-serif';
+      ctx.fillStyle = ds.borderColor;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = above ? 'bottom' : 'top';
+      for (let k = 0; k + 1 < ds.data.length; k++) {
+        const a = ds.data[k], b = ds.data[k + 1];
+        if (a.y == null || b.y == null || a.x === b.x || a.y !== b.y) continue;
+        const x0 = x.getPixelForValue(a.x), x1 = x.getPixelForValue(b.x);
+        if (x1 - x0 < 48) continue;
+        ctx.fillText(fmtC(a.y), x1 - 3, y.getPixelForValue(a.y) + (above ? -2 : 2));
+      }
+      ctx.restore();
+    });
+  }
+};
+
+function dayDataset(kind, days, start, end, today) {
+  const max = kind === 'max';
+  const todayValue = today && today.count > 0 ? (max ? today.max_c : today.min_c) : null;
+  return {
+    label: (max ? 'Daily max' : 'Daily min') + (todayValue != null ? ` (today ${fmtC(todayValue)})` : ''),
+    data: dayLine(days, max ? 'max_c' : 'min_c', start, end),
+    borderColor: max ? MAX_COLOR : MIN_COLOR, backgroundColor: 'transparent',
+    borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, tension: 0, spanGaps: false,
+    dayLabel: kind
+  };
+}
+
 async function loadData() {
   const range = rangeEl.value;
   const seq = ++loadSeq;
@@ -135,6 +220,8 @@ async function loadData() {
     document.getElementById('tempUnit').textContent = curr.temp_present === false ? '°C · sensor not found' : '°C';
     document.getElementById('rain').textContent = curr.rain_mm_today != null ? curr.rain_mm_today.toFixed(1) : '--';
     document.getElementById('rainUnit').textContent = `mm (${curr.rain_today} ${curr.rain_today === 1 ? 'tip' : 'tips'})`;
+    showToday(curr.today);
+    document.getElementById('clockNotice').style.display = curr.clock_synced === false ? 'block' : 'none';
 
     const statusEl = document.getElementById('status');
     const alertEl = document.getElementById('alert');
@@ -160,15 +247,26 @@ async function loadData() {
     const unit = unitFor(hist.range, start, end);
     const points = hist.temps.map(t => ({ x: Date.parse(t.timestamp), y: t.temp_c }));
 
+    const days = hist.days || [];
     tempChart = new Chart(tempCtx, {
       type: 'line',
-      data: { datasets: [{ label: 'Temp °C', data: points, borderColor: '#2563eb', borderWidth: 1.5, tension: 0.2, pointRadius: 0 }] },
+      data: { datasets: [
+        { label: 'Temp °C', data: points, borderColor: '#2563eb', borderWidth: 1.5, tension: 0.2, pointRadius: 0 },
+        dayDataset('max', days, start, end, curr.today),
+        dayDataset('min', days, start, end, curr.today)
+      ] },
+      plugins: [dayLabels],
       options: {
         responsive: true, maintainAspectRatio: false, parsing: false, animation: false,
         interaction: { mode: 'nearest', axis: 'x', intersect: false },
         plugins: {
           decimation: { enabled: true, algorithm: 'lttb', samples: 500 },
-          tooltip: { callbacks: { title: items => items.length ? fmtFull(items[0].parsed.x) : '' } }
+          tooltip: { callbacks: {
+            title: items => items.length ? fmtFull(items[0].parsed.x) : '',
+            label: item => item.dataset.dayLabel
+              ? `${item.dataset.dayLabel === 'max' ? 'Day max' : 'Day min'} ${fmtC(item.parsed.y)}`
+              : `${item.dataset.label}: ${item.parsed.y.toFixed(1)}`
+          } }
         },
         scales: {
           x: {
@@ -205,6 +303,7 @@ async function loadData() {
 
 function applyRange() {
   document.getElementById('csvDownload').href = '/api/export.csv?range=' + rangeEl.value;
+  document.getElementById('dailyCsvDownload').href = '/api/daily.csv?range=' + rangeEl.value;
 }
 rangeEl.addEventListener('change', () => {
   try { localStorage.setItem('weatherpi.range', rangeEl.value); } catch (e) { /* not saved */ }

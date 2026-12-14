@@ -5,6 +5,13 @@ Endpoints (unchanged from v1): ``/``, ``/health``, ``/api/current``,
 v2 additions: ``/api/current`` returns ``rain_mm_today`` and ``temp_present``; ``/api/history``
 also takes ``all`` and returns the window's ``start`` and ``end`` (the dashboard's range picker
 drives both the charts and the CSV export); Chart.js is served from ``/static`` instead of a CDN.
+2.1.0 (D30, D31): ``/api/current`` returns ``today`` (min/max/range with their times) and
+``clock_synced``; ``/api/history`` returns ``days`` (each local day's min and max, for the
+chart's stepped lines); ``/api/daily.csv?range=...`` is the per-day summary. D34: the raw
+export's columns are ``time,temp_c,rain_tip,timestamp_utc`` (``time`` is station-local).
+
+"Today" and every day boundary are local midnights in the station's timezone (the Pi's
+system timezone, set at claim), converted to UTC to match the stored timestamps.
 
 Build an app with :func:`create_app`. ``weatherpi.web.app:app`` also works (for
 ``uvicorn weatherpi.web.app:app``); it's created on first access, not at import time.
@@ -14,7 +21,7 @@ import csv
 import io
 import time as _time
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +30,7 @@ from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from weatherpi import __version__, hw
+from weatherpi import __version__, hw, paths
 from weatherpi.config import load_config
 from weatherpi.db import Database
 
@@ -43,28 +50,86 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def local_midnight_utc(now: datetime, tz: tzinfo | None = None) -> datetime:
-    """Start of "today" in ``tz`` (default: the system's local timezone), as an aware UTC time.
+def _reload_system_tz() -> None:
+    # The claim (and later admin changes) set the timezone while this service runs;
+    # tzset() makes the C library re-read /etc/localtime. Not available on Windows.
+    if hasattr(_time, "tzset"):
+        _time.tzset()
 
-    The midnight offset is resolved for midnight itself, not copied from ``now``, so the
-    boundary is right on DST-change days too.
+
+def local_date(ts: datetime, tz: tzinfo | None = None) -> date:
+    """The calendar date of ``ts`` in ``tz`` (None: the system's local timezone)."""
+    return ts.astimezone(tz).date() if tz is not None else ts.astimezone().date()
+
+
+def midnight_utc(day: date, tz: tzinfo | None = None) -> datetime:
+    """Local midnight at the start of ``day`` in ``tz`` (None: system local), as aware UTC.
+
+    The offset is resolved for that midnight itself, so it's right on DST-change days too.
     """
     if tz is None:
-        # The claim (and later admin changes) set the timezone while this service runs;
-        # tzset() makes the C library re-read /etc/localtime. Not available on Windows.
-        if hasattr(_time, "tzset"):
-            _time.tzset()
-        local_date = now.astimezone().date()
         # A naive datetime's .astimezone() asks the OS what the local offset was at that time.
-        midnight = datetime.combine(local_date, time())
-        return midnight.astimezone(UTC)
-    local_date = now.astimezone(tz).date()
-    return datetime.combine(local_date, time(), tzinfo=tz).astimezone(UTC)
+        return datetime.combine(day, time()).astimezone(UTC)
+    return datetime.combine(day, time(), tzinfo=tz).astimezone(UTC)
+
+
+def local_midnight_utc(now: datetime, tz: tzinfo | None = None) -> datetime:
+    """Start of "today" in ``tz`` (default: the system's local timezone), as an aware UTC time."""
+    if tz is None:
+        _reload_system_tz()
+    return midnight_utc(local_date(now, tz), tz)
+
+
+def day_windows(first: date, last: date, tz: tzinfo | None = None) -> list:
+    """``[(iso_date, start_utc, end_utc)]`` for each local day from ``first`` to ``last``."""
+    out = []
+    day = first
+    while day <= last:
+        nxt = day + timedelta(days=1)
+        out.append((day.isoformat(), midnight_utc(day, tz), midnight_utc(nxt, tz)))
+        day = nxt
+    return out
 
 
 def _as_utc(ts: datetime) -> datetime:
     """Stored timestamps are aware UTC; tolerate naive ones (assume UTC)."""
     return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
+
+
+#: the CSV export's local time: Excel reads this as a date and time in any locale (D34)
+EXPORT_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def export_local_time(stored: str, tz: tzinfo | None) -> str:
+    """A stored UTC timestamp as station-local ``YYYY-MM-DD HH:MM:SS`` (D34); "" if it can't be
+    read (the row is still exported, with its ``timestamp_utc``)."""
+    try:
+        ts = _as_utc(datetime.fromisoformat(stored))
+    except (TypeError, ValueError):
+        return ""
+    local = ts.astimezone(tz) if tz is not None else ts.astimezone()
+    return local.strftime(EXPORT_TIME_FORMAT)
+
+
+def _local_hhmm(stored: str | None, tz: tzinfo | None) -> str | None:
+    if stored is None:
+        return None
+    ts = _as_utc(datetime.fromisoformat(stored))
+    return (ts.astimezone(tz) if tz is not None else ts.astimezone()).strftime("%H:%M")
+
+
+def _one_decimal(value: float | None) -> float | None:
+    """The dashboard shows temperatures with one decimal; stats are rounded the same way."""
+    return None if value is None else round(value, 1)
+
+
+def _spread(lo: float | None, hi: float | None) -> float | None:
+    # From the rounded values, so the Range shown is exactly Max minus Min as shown.
+    return None if lo is None or hi is None else round(hi - lo, 1)
+
+
+def _clock_synced_default() -> bool:
+    return paths.TIMESYNC_SYNCED_FILE.exists()
 
 
 class TTLCache:
@@ -87,7 +152,11 @@ class TTLCache:
 
     def set(self, key: str, value: Any) -> None:
         if self.ttl > timedelta(0):
-            self._entries[key] = (self._clock() + self.ttl, value)
+            now = self._clock()
+            # Some keys carry the date; drop expired ones so they don't pile up day by day.
+            for old in [k for k, (expiry, _) in self._entries.items() if expiry <= now]:
+                del self._entries[old]
+            self._entries[key] = (now + self.ttl, value)
 
     def clear(self) -> None:
         self._entries.clear()
@@ -100,11 +169,13 @@ def create_app(
     clock: Callable[[], datetime] = _utc_now,
     tz: tzinfo | None = None,
     temp_present: Callable[[], bool] | None = None,
+    clock_synced: Callable[[], bool] = _clock_synced_default,
 ) -> FastAPI:
     """Build the dashboard app.
 
-    ``clock`` (aware UTC "now"), ``tz`` (timezone for "today", default system local) and
-    ``temp_present`` (is the DS18B20 there?) exist for tests.
+    ``clock`` (aware UTC "now"), ``tz`` (timezone for "today", default system local),
+    ``temp_present`` (is the DS18B20 there?) and ``clock_synced`` (has NTP set the clock since
+    boot?) exist for tests and the dev sample dashboard.
     """
     config = config if config is not None else load_config()
     db = db if db is not None else Database(config["database"]["path"])
@@ -144,51 +215,135 @@ def create_app(
             "stale_seconds": stale_seconds,
         }
 
-    @app.get("/api/current")
-    async def current() -> dict:
-        cached = cache.get("current")
+    # ---------- daily min / max (D30) ----------
+
+    def today_stats(now: datetime) -> dict:
+        """Today's min, max and range so far, cached like the rest. Both /api/current and the
+        last day of /api/history's ``days`` come from here, so they always agree."""
+        start = local_midnight_utc(now, tz)
+        day = local_date(now, tz)
+        key = f"today:{day.isoformat()}"  # a new key at midnight: no stale "today"
+        cached = cache.get(key)
         if cached is not None:
             return cached
+        end = midnight_utc(day + timedelta(days=1), tz)
+        ext = db.temperature_extremes(start, end)
+        lo, hi = _one_decimal(ext["min_c"]), _one_decimal(ext["max_c"])
+        stats = {
+            "date": day.isoformat(),
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "count": ext["count"],
+            "min_c": lo,
+            "min_at": ext["min_at"],
+            "min_time": _local_hhmm(ext["min_at"], tz),
+            "max_c": hi,
+            "max_at": ext["max_at"],
+            "max_time": _local_hhmm(ext["max_at"], tz),
+            "range_c": _spread(lo, hi),
+        }
+        cache.set(key, stats)
+        return stats
+
+    def past_days(start: datetime, today: dict) -> list[dict]:
+        """Each whole local day from the one holding ``start`` up to yesterday."""
+        yesterday = date.fromisoformat(today["date"]) - timedelta(days=1)
+        windows = day_windows(local_date(start, tz), yesterday, tz)
+        bounds = {label: (s, e) for label, s, e in windows}
+        rows = []
+        for r in db.daily_temperature_extremes(windows):
+            s, e = bounds[r["date"]]
+            lo, hi = _one_decimal(r["min_c"]), _one_decimal(r["max_c"])
+            rows.append({
+                "date": r["date"], "start": s.isoformat(), "end": e.isoformat(),
+                "count": r["count"], "min_c": lo, "max_c": hi, "range_c": _spread(lo, hi),
+            })
+        return rows
+
+    def with_today(days: list[dict], today: dict) -> list[dict]:
+        if not today["count"]:
+            return days
+        keys = ("date", "start", "end", "count", "min_c", "max_c", "range_c")
+        return [*days, {k: today[k] for k in keys}]
+
+    # ---------- endpoints ----------
+
+    @app.get("/api/current")
+    async def current() -> dict:
         now = clock()
-        today_start = local_midnight_utc(now, tz)
-        temps = db.get_temperature_range(today_start, now)
+        today = today_stats(now)
+        cached = cache.get("current")
+        if cached is not None:
+            return {**cached, "today": today}
+        today_start = datetime.fromisoformat(today["start"])
+        temps = db.get_temperature_range(today_start, now, valid_only=True)
         tips = len(db.get_rain_range(today_start, now))
         payload = {
             "temp_c": temps[-1]["temp_c"] if temps else None,
             "temp_present": bool(temp_present()),
             "rain_today": tips,
             "rain_mm_today": round(tips * mm_per_tip, 3),
-            "today_start": today_start.isoformat(),
+            "today_start": today["start"],
             "updated": now.isoformat(),
+            "clock_synced": bool(clock_synced()),
         }
         cache.set("current", payload)
-        return payload
+        return {**payload, "today": today}
 
     @app.get("/api/history")
     async def history(range: str = "24h") -> dict:
         if range not in HISTORY_RANGES and range != "all":
             range = "24h"
-        key = f"history:{range}"
-        cached = cache.get(key)
-        if cached is not None:
-            return cached
         now = clock()
-        start = now - HISTORY_RANGES[range] if range in HISTORY_RANGES else EXPORT_EARLIEST
-        temps = db.get_temperature_range(start, now)
-        rains = db.get_rain_range(start, now)
-        if range == "all":  # the window starts at the first reading (or now, if there's none)
-            firsts = [datetime.fromisoformat(temps[0]["timestamp"])] if temps else []
-            firsts += rains[:1]
-            start = min((_as_utc(t) for t in firsts), default=now)
-        payload = {
-            "temps": temps,
-            "rains": [r.isoformat() for r in rains],
-            "range": range,
-            "start": start.isoformat(),
-            "end": now.isoformat(),
-        }
-        cache.set(key, payload)
+        today = today_stats(now)
+        # Per date as well: after midnight the cached days would be missing yesterday.
+        key = f"history:{range}:{today['date']}"
+        cached = cache.get(key)
+        if cached is None:
+            start = now - HISTORY_RANGES[range] if range in HISTORY_RANGES else EXPORT_EARLIEST
+            temps = db.get_temperature_range(start, now, valid_only=True)
+            rains = db.get_rain_range(start, now)
+            if range == "all":  # the window starts at the first reading (or now, if none)
+                firsts = [datetime.fromisoformat(temps[0]["timestamp"])] if temps else []
+                firsts += rains[:1]
+                start = min((_as_utc(t) for t in firsts), default=now)
+            cached = {
+                "temps": temps,
+                "rains": [r.isoformat() for r in rains],
+                "range": range,
+                "start": start.isoformat(),
+                "end": now.isoformat(),
+                "past_days": past_days(start, today),
+            }
+            cache.set(key, cached)
+        # Today's entry is added fresh, so the chart's today step matches the Today row.
+        payload = {k: v for k, v in cached.items() if k != "past_days"}
+        payload["days"] = with_today(cached["past_days"], today)
         return payload
+
+    @app.get("/api/daily.csv")
+    async def daily_csv(range: str = "all") -> Response:
+        """One row per local day: date, min_c, max_c, range_c (D30). Today is so far."""
+        now = clock()
+        today = today_stats(now)
+        if range in HISTORY_RANGES:
+            start = now - HISTORY_RANGES[range]
+        else:
+            range = "all"
+            first = db.first_temperature_time()
+            start = min(_as_utc(first), now) if first else now
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["date", "min_c", "max_c", "range_c"])
+        for d in with_today(past_days(start, today), today):
+            writer.writerow([d["date"], f"{d['min_c']:.1f}", f"{d['max_c']:.1f}",
+                             f"{d['range_c']:.1f}"])
+        filename = f"weatherpi_daily_{range}_{now:%Y%m%d-%H%M%S}.csv"
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @app.get("/api/export.csv")
     async def export_csv(range: str = "all") -> Response:
@@ -198,13 +353,19 @@ def create_app(
         else:
             range, start = "all", EXPORT_EARLIEST
 
+        if tz is None:
+            _reload_system_tz()  # the claim may have set the timezone while this runs
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["timestamp", "temp_c", "rain_tip"])
+        # D34: local time first (Excel-friendly), the stored UTC value last; B and C unchanged
+        writer.writerow(["time", "temp_c", "rain_tip", "timestamp_utc"])
         for ts, temp_c, rain_tip in db.get_export_range(start, now):
-            writer.writerow(
-                [ts, "" if temp_c is None else temp_c, "" if rain_tip is None else rain_tip]
-            )
+            writer.writerow([
+                export_local_time(ts, tz),
+                "" if temp_c is None else temp_c,
+                "" if rain_tip is None else rain_tip,
+                ts,
+            ])
 
         filename = f"weatherpi_{range}_{now:%Y%m%d-%H%M%S}.csv"
         return Response(

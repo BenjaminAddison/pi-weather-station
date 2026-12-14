@@ -12,12 +12,14 @@ from pathlib import Path
 import pytest
 from systest_helpers import PI_DIR, run_bash
 
-SCRIPTS = sorted([PI_DIR / "install.sh", PI_DIR / "firstboot.sh", *PI_DIR.glob("scripts/*.sh")])
+SCRIPTS = sorted([PI_DIR / "install.sh", PI_DIR / "firstboot.sh", *PI_DIR.glob("scripts/*.sh"),
+                  *PI_DIR.glob("bootupdate/*.sh")])
 OWNED_TEXT_FILES = sorted(
     p
     for p in [
         *SCRIPTS,
         PI_DIR / "nftables.conf",
+        *PI_DIR.glob("scripts/*.sql"),
         *PI_DIR.glob("systemd/**/*"),
         *PI_DIR.glob("etc/**/*"),
         *PI_DIR.glob("tests/system/*.py"),

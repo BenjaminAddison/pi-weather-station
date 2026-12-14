@@ -1,0 +1,86 @@
+HOW TO UPDATE YOUR WEATHERPI
+============================
+
+This update adds today's lowest and highest temperature to the dashboard, with the
+difference between them, and lines for each day's lowest and highest on the temperature chart.
+
+You need: this Windows PC, the SD-to-USB adapter, and about 30 minutes (mostly waiting).
+Your saved readings are kept. The WeatherPi does not record while its card is out.
+
+Three things never to do:
+  - Never click "Format disk" if Windows offers it. Always click Cancel.
+  - Never open, edit or delete files on the card yourself (the scripts do it).
+  - Never unplug the WeatherPi in the first 15 minutes after step 7.
+
+
+1. UNPACK THE UPDATE
+   Right-click the file "WeatherPi-update-....zip" and choose "Extract All...", then click
+   "Extract". A folder called "WeatherPi update ..." opens. Keep it open.
+
+2. BACK UP, THEN SWITCH OFF THE WEATHERPI
+   Use this package only if you were asked to (normally the WeatherPi Companion app's
+   "Update your station" does all of this). With the WeatherPi online, in WeatherPi
+   Companion (version 0.3.0 or newer):
+   - Settings > Backups > "Back up now". Wait until it says the backup is saved and checked.
+     If it says the backup didn't work, stop here and tell whoever sent you the update.
+   - Settings > "Shut down the WeatherPi...". Wait until its green light has been off for
+     10 seconds.
+   Then unplug the WeatherPi's power cable.
+
+3. TAKE OUT THE CARD
+   Gently pull the small memory card out of the slot at the end of the WeatherPi's board.
+
+4. PLUG THE CARD INTO THE PC
+   Put the card into the SD-to-USB adapter and plug the adapter into the PC.
+   After a few seconds a new drive appears, usually called "bootfs".
+   If Windows says "You need to format the disk ..." for another drive: click CANCEL.
+   That is normal: Windows can't read the other parts of the card, and they hold your
+   readings.
+
+5. PUT THE UPDATE ON THE CARD
+   In the "WeatherPi update ..." folder, double-click "Install WeatherPi update.bat".
+   - If Windows says "Windows protected your PC": click "More info", then "Run anyway".
+   - If it asks "Do you want to run this file?": click "Run".
+   A black window opens. It finds the card by itself, copies the update and checks it.
+   When it says "Done: the update ... is on the card." (in green), press any key to close it.
+   If it shows a red message instead, nothing on the card was changed: do what it says, or
+   take a photo of the window and email it to the person who sent you the update.
+
+6. REMOVE THE CARD SAFELY
+   Open File Explorer and click "This PC". Right-click the card's drive ("bootfs") and
+   choose "Eject". Wait until the drive disappears (or Windows says it's safe to remove
+   the hardware), then unplug the adapter and take the card out.
+
+7. PUT THE CARD BACK AND SWITCH ON
+   Push the card back into the WeatherPi, the same way round as before, until it stops.
+   Plug the power cable back in.
+
+8. WAIT 15 MINUTES
+   The WeatherPi installs the update by itself, then restarts normally. While it is
+   installing, its small green light flickers steadily. Leave it alone.
+
+9. CHECK THE DASHBOARD
+   Open the dashboard as usual. Under the temperature and rain you should now see a
+   "Today" line with Min, Max and Range. (It can take a few minutes after the WeatherPi is
+   back.)
+
+10. SEND THE REPORT
+   The WeatherPi wrote a short report on its card. To send it:
+   a. Unplug the WeatherPi, take the card out and plug it into the PC (steps 2 to 4).
+   b. Double-click "Install WeatherPi update.bat" again. It sees that the update is done
+      and puts a file called "WeatherPi update log ....txt" on your Desktop.
+   c. Remove the card safely (step 6), put it back and switch the WeatherPi on (step 7).
+   d. Email the file from your Desktop to the person who sent you the update.
+   The report contains no passwords.
+
+
+IF SOMETHING GOES WRONG
+- The power went off during the 15 minutes: nothing is broken. Switch it on again; it
+  starts normally. Then do step 10. The report will say the update did not finish, and
+  the window offers to prepare it again (type Y) - then repeat steps 6 to 10.
+- The dashboard doesn't come back after 30 minutes: unplug the power, wait 10 seconds and
+  plug it in again. If it is still not back after 15 minutes, do step 10 (a and b), and
+  email the report and what you saw.
+- Only if you are asked to: "Undo WeatherPi update.bat" (in the same folder) puts the card
+  back exactly as it was before step 5. Use it with the card in the PC, then do step 6
+  and 7.

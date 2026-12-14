@@ -147,3 +147,9 @@ def test_sshd_agent_claim_file_wins():
 def test_journald_cap():
     s = parse_unit(PI_DIR / "etc/systemd/journald.conf.d/weatherpi.conf")
     assert s["Journal"]["SystemMaxUse"] == ["16M"]
+
+
+def test_timesyncd_saves_clock_every_minute():
+    # D31: no RTC; the saved clock file (on /data) is where the clock resumes after a power cut.
+    s = parse_unit(PI_DIR / "etc/systemd/timesyncd.conf.d/50-weatherpi.conf")
+    assert s["Time"]["SaveIntervalSec"] == ["60"]

@@ -54,6 +54,10 @@ def test_tree(bash, src, root):
     assert (root / "opt/weatherpi/firstboot.sh").is_file()
     assert (root / "opt/weatherpi/scripts/backup.sh").is_file()
     assert (root / "opt/weatherpi/scripts/wifi_watchdog.sh").is_file()
+    assert (root / "opt/weatherpi/scripts/weatherpi-bootupdate.sh").is_file()  # D32
+    assert (root / "opt/weatherpi/scripts/find-temp-spikes.sql").is_file()  # D30
+    assert (root / "etc/systemd/timesyncd.conf.d/50-weatherpi.conf").is_file()  # D31
+    assert not (root / "opt/weatherpi/weatherpi.prev").exists()  # first install: nothing to keep
     commit = root / "usr/local/sbin/weatherpi-commit-etc"  # the agent runs it by name (D14)
     assert commit.read_bytes() == (src / "scripts/weatherpi-commit-etc.sh").read_bytes()
 
@@ -97,6 +101,9 @@ def test_rerun_is_idempotent_and_keeps_local_state(bash, src, root):
     assert cfg.read_text().endswith("# owner edit\n")
     assert agent_sshd.read_text() == "PasswordAuthentication yes\n"
     assert not stale.exists(), "code dir is replaced as a whole"
+    # the code it replaced is kept for a manual rollback (D32)
+    assert (root / "opt/weatherpi/weatherpi.prev/removed_module.py").is_file()
+    assert (root / "opt/weatherpi/weatherpi/__init__.py").is_file()
 
     ok(install(bash, src, root, "--skip-users", "--force-config"))
     assert cfg.read_text() == (src / "config.yaml").read_text()
@@ -139,3 +146,9 @@ def test_bad_arguments(bash, src, root):
     assert result.returncode != 0 and "not a directory" in result.stderr
     result = run_bash(bash, (src / "install.sh").as_posix(), "--help")
     assert result.returncode == 0 and "--no-enable" in result.stdout
+    assert "--no-restart" in result.stdout
+
+
+def test_no_restart_is_accepted(bash, src, root):
+    out = ok(install(bash, src, root, "--skip-users", "--no-restart")).stdout
+    assert "install: done" in out

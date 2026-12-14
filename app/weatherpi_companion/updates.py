@@ -1,10 +1,11 @@
 """Is there a newer WeatherPi Companion? (D29)
 
-Asks GitHub for the latest published release (the same ``releases/latest`` the flasher uses;
-drafts and pre-releases aren't "latest") and compares its tag (``v0.2.2``) with
-``__version__``. Only the version is compared: nothing is downloaded or installed here. The
-owner downloads the installer from the release page and runs it over the old version (Inno
-Setup upgrades in place and keeps the app data folder).
+Asks GitHub for its release list and takes the highest published ``v*`` release (D33:
+drafts, pre-releases and the station's ``pi-v*`` releases are skipped; ``releases.py``), then
+compares its tag (``v0.2.2``) with ``__version__``. Only the version is compared: nothing is
+downloaded or installed here. The owner downloads the installer from the release page and
+runs it over the old version (Inno Setup upgrades in place and keeps the app data folder).
+Updating itself is a follow-up, not built (D29): it would need a signature check.
 
 The request carries no personal data: only the ``User-Agent: WeatherPi-Companion`` header.
 Nothing here imports Qt.
@@ -18,10 +19,16 @@ from dataclasses import dataclass
 import httpx
 
 from . import RELEASES_URL, __version__
-from .host.flash_image import LATEST_RELEASE_URL
+from .releases import (
+    APP_TAG_PREFIX,
+    RELEASES_API_URL,
+    ReleaseListError,
+    candidates,
+    fetch_releases,
+    parse_version,
+)
 
 INSTALLER_RE = re.compile(r"^WeatherPi-Companion-Setup-.*\.exe$", re.IGNORECASE)
-_VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)")
 
 
 class UpdateCheckError(Exception):
@@ -43,19 +50,8 @@ class UpdateInfo:
         return cur is not None and new is not None and new > cur
 
 
-def parse_version(text: str) -> tuple[int, ...] | None:
-    """``v0.2.10`` -> ``(0, 2, 10)``; trailing zeros don't matter (``1.0`` == ``1``)."""
-    m = _VERSION_RE.match((text or "").strip())
-    if not m:
-        return None
-    parts = [int(p) for p in m.group(1).split(".")]
-    while len(parts) > 1 and parts[-1] == 0:
-        parts.pop()
-    return tuple(parts)
-
-
 def parse_latest(data: dict, current: str = __version__) -> UpdateInfo:
-    """An :class:`UpdateInfo` from a GitHub ``releases/latest`` JSON answer."""
+    """An :class:`UpdateInfo` from one GitHub release (JSON)."""
     tag = str(data.get("tag_name") or "")
     if parse_version(tag) is None:
         raise UpdateCheckError(f"latest release has no version tag: {tag!r}")
@@ -67,25 +63,14 @@ def parse_latest(data: dict, current: str = __version__) -> UpdateInfo:
 
 
 def check_for_update(current: str = __version__, client: httpx.Client | None = None,
-                     url: str = LATEST_RELEASE_URL) -> UpdateInfo:
-    """Ask GitHub for the latest release. Raises :class:`UpdateCheckError` on any failure."""
-    c = client or httpx.Client(timeout=httpx.Timeout(15.0, connect=10.0),
-                               headers={"User-Agent": "WeatherPi-Companion",
-                                        "Accept": "application/vnd.github+json"},
-                               follow_redirects=True)
+                     url: str = RELEASES_API_URL) -> UpdateInfo:
+    """The highest published ``v*`` release (D33; never GitHub's "latest", which may be a
+    ``pi-v*`` station update). Raises :class:`UpdateCheckError` on any failure."""
     try:
-        r = c.get(url)
-        if r.status_code == 404:  # no published release yet
-            raise UpdateCheckError("no published release")
-        r.raise_for_status()
-        data = r.json()
-    except httpx.HTTPError as exc:
-        raise UpdateCheckError(f"couldn't reach GitHub: {exc}") from exc
-    except ValueError as exc:
-        raise UpdateCheckError(f"GitHub's answer isn't JSON: {exc}") from exc
-    finally:
-        if client is None:
-            c.close()
-    if not isinstance(data, dict):
-        raise UpdateCheckError("GitHub's answer isn't a release")
-    return parse_latest(data, current)
+        releases = fetch_releases(client, url)
+    except ReleaseListError as exc:
+        raise UpdateCheckError(str(exc)) from exc
+    found = candidates(releases, APP_TAG_PREFIX)
+    if not found:
+        raise UpdateCheckError("no published app release")
+    return parse_latest(found[0], current)

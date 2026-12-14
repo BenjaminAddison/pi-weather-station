@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..flows import HostEnv
+from ..host.station_update import StationUpdateService
 from ..secrets import AppData, app_home
 from ..updates import check_for_update
 from . import worker
@@ -407,6 +408,8 @@ class MainWindow(QMainWindow):
         if not nxt:
             i = SECTION_IDS.index(section_id)
             nxt = SECTION_IDS[min(i + 1, len(SECTION_IDS) - 1)]
+        if section_id == "home" and nxt == "tester":  # home's "Set up WiFi..." (USB)
+            self.steps.skipped.add("flasher")
         self.show_section(nxt)
 
     def _caption(self, section_id: str, caption: str) -> None:
@@ -459,7 +462,8 @@ def run(qt_args: Sequence[str] | None = None, only: str | None = None) -> int:
     env = build_env()
     _setup_logging(env.app_data)
     log.info("WeatherPi Companion %s starting (only=%s)", __version__, only)
-    ctx = AppContext(home=env.app_data.home, env=env, update_checker=check_for_update)
+    ctx = AppContext(home=env.app_data.home, env=env, update_checker=check_for_update,
+                     station_update=lambda: StationUpdateService(env.app_data.home))
     win = MainWindow(ctx, only=only)
     win.show()
     return app.exec()

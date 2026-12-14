@@ -10,6 +10,7 @@ import re
 import sqlite3
 import tarfile
 import tempfile
+import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -92,6 +93,10 @@ class FakeAgent:
     serial: str = SERIAL
     hostname: str = "weatherpi"
     agent_version: str = "2.0.0"
+    #: the Pi software version in /v1/info (agent 2.3.0+); None: an older Pi (not reported)
+    software_version: str | None = None
+    #: POST /v1/system/shutdown makes it stop answering (``down``), like a real Pi
+    shutdown_called: bool = False
     claimed: bool = False
     clock_synced: bool = False
     token_sha: str | None = None
@@ -146,6 +151,25 @@ class FakeAgent:
     has_maintenance: bool = True
     maintenance_on: bool = False  # what cmdline.txt says (overlay off on the next boot)
     overlay_active: bool = True  # what the Pi booted with
+    # agent 2.4.0: software updates over the network (D35); False = an older agent (404)
+    has_update: bool = False
+    update_wireless: bool = True
+    #: POST /v1/system/update answers this error instead: (status, code, message)
+    update_refuse: tuple[int, str, str] | None = None
+    #: how the install ends: "done", "failed", or None (never comes back)
+    update_finish: str | None = "done"
+    #: requests that fail after it accepts an update (restarting, installing)
+    update_down_requests: int = 3
+    #: the upload's answer is lost (the app sees a reset); ``..._arrives``: the Pi got it
+    update_cut_off: bool = False
+    update_cut_off_arrives: bool = False
+    #: the update folder on its boot partition: {"state", "id", "version"}
+    update_folder: dict | None = None
+    update_result: str | None = None
+    update_log: str | None = None
+    update_posts: int = 0
+    _update_down: int = 0
+    _update_version: str | None = None
     # misc
     time_set_to: str | None = None
     restored: bool = False
@@ -254,9 +278,61 @@ class FakeAgent:
         self.saved_meta[ssid]["priority"] = body["priority"]
         return httpx.Response(200, json={"ssid": ssid, "priority": body["priority"]})
 
+    def _finish_update(self) -> None:
+        folder = self.update_folder or {}
+        if self.update_finish == "done":
+            self.software_version = self._update_version
+            folder["state"], self.update_result = "done", "OK"
+        elif self.update_finish == "failed":
+            folder["state"], self.update_result = "failed", "FAILED at install"
+        else:
+            self.down = True  # never comes back
+            return
+        self.update_log = f"update {self._update_version}\n== RESULT: {self.update_result} ==\n"
+
+    @staticmethod
+    def _uploaded_manifest(req: httpx.Request) -> dict[str, str]:
+        content = req.content
+        start, end = content.index(b"PK\x03\x04"), content.rindex(b"\r\n--")
+        with zipfile.ZipFile(io.BytesIO(content[start:end])) as zf:
+            name = next(n for n in zf.namelist() if n.endswith("weatherpi-update/manifest.env"))
+            text = zf.read(name).decode("utf-8")
+        return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+
+    def _update_endpoint(self, method: str, req: httpx.Request) -> httpx.Response:
+        if method == "GET":
+            return httpx.Response(200, json={
+                "software_version": self.software_version or "",
+                "wireless": self.update_wireless, "receiving": False,
+                "update": self.update_folder, "result": self.update_result,
+                "log": self.update_log})
+        self.update_posts += 1
+        if self.update_refuse:
+            status, code, message = self.update_refuse
+            return self._err(status, code, message)
+        manifest = self._uploaded_manifest(req)
+        version = manifest["WEATHERPI_UPDATE_VERSION"]
+        arrives = not self.update_cut_off or self.update_cut_off_arrives
+        if arrives:
+            self.update_folder = {"state": "armed", "id": manifest["WEATHERPI_UPDATE_ID"],
+                                  "version": version}
+            self._update_version = version
+            self._update_down = self.update_down_requests
+            if not self._update_down:
+                self._finish_update()
+        if self.update_cut_off:
+            raise httpx.ReadError("connection reset", request=req)
+        return httpx.Response(202, json={"version": version, "id": manifest[
+            "WEATHERPI_UPDATE_ID"], "rebooting": True})
+
     def handle(self, req: httpx.Request) -> httpx.Response:
         self.requests.append(req)
         if self.down:
+            raise httpx.ConnectError("connection refused", request=req)
+        if self._update_down > 0:  # restarting and installing an update
+            self._update_down -= 1
+            if not self._update_down:
+                self._finish_update()
             raise httpx.ConnectError("connection refused", request=req)
         path, method = req.url.path, req.method
         body: dict = {}
@@ -268,7 +344,9 @@ class FakeAgent:
                 "agent_version": self.agent_version, "image_version": "2026.10.19-1",
                 "hostname": self.hostname, "model": "Raspberry Pi Zero W Rev 1.1",
                 "serial": self.serial, "claimed": self.claimed, "via": via,
-                "time": "2026-10-19T11:05:00Z", "clock_synced": self.clock_synced})
+                "time": "2026-10-19T11:05:00Z", "clock_synced": self.clock_synced,
+                **({"software_version": self.software_version}
+                   if self.software_version else {})})
         if (method, path) == ("POST", "/v1/claim"):
             if via != "usb":
                 return self._err(403, "usb_only")
@@ -423,7 +501,11 @@ class FakeAgent:
             self.time_set_to = body.get("utc")
             self.clock_synced = True
             return httpx.Response(200, json={})
-        if (method, path) in (("POST", "/v1/system/reboot"), ("POST", "/v1/system/shutdown")):
+        if (method, path) == ("POST", "/v1/system/shutdown"):
+            self.shutdown_called = True
+            self.down = True  # answers this request, then nothing more
+            return httpx.Response(202, json={"shutting_down": True})
+        if (method, path) == ("POST", "/v1/system/reboot"):
             return httpx.Response(202, json={})
         if path == "/v1/settings" and self.has_settings:
             if method == "PUT":
@@ -433,6 +515,10 @@ class FakeAgent:
                 self.record_interval_s = value
             return httpx.Response(200, json={"record_interval_s": self.record_interval_s,
                                              "record_interval_choices": list(SETTINGS_CHOICES)})
+        if path == "/v1/system/update" and self.has_update:
+            if not self._authed(req):
+                return self._err(401, "unauthorized")
+            return self._update_endpoint(method, req)
         if path == "/v1/system/maintenance" and self.has_maintenance:
             if method == "POST":
                 if not isinstance(body.get("enabled"), bool):

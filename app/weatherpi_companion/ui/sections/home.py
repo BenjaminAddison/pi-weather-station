@@ -1,6 +1,7 @@
 """Home app (W9 + W10, docs/companion-app.md "Home screen"): once setup is done the window
 becomes this, with its own menu (D28): Overview (status), WiFi networks, Measurements (D26)
-and Settings (maintenance mode for the read-only root, D14; "Set up again").
+and Settings (maintenance mode for the read-only root, D14; "Set up again"; updating the
+WeatherPi's software from its SD card, D32/D33; this app's updates, D29).
 
 Everything goes through :class:`station.StationMonitor` on worker threads; it reaches the Pi
 over Tailscale first and falls back to the USB cable.
@@ -8,14 +9,17 @@ over Tailscale first and falls back to the USB cable.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -28,15 +32,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ... import RELEASES_URL, __version__
+from ... import RELEASES_URL, __version__, backups
 from ...agent_client import AgentError, MaintenanceState, StationSettings
-from ...checks import CheckResult
+from ...checks import Action, CheckResult
+from ...host.station_update import station_update_state
 from ...secrets import StationProfile
 from ...station import StationMonitor, StationStatus, _ago
 from .. import desktop
 from ..context import AppContext
 from ..style import label, set_role
 from ..widgets.checklist import CheckList
+from ..widgets.helpdialog import HelpDialog
+from ..widgets.stationupdate import StationUpdateDialog
 from ..widgets.updatebar import UPDATE_STEPS
 from ..worker import run_task
 from .setup import SavedNetworksPanel
@@ -44,8 +51,30 @@ from .setup import SavedNetworksPanel
 REFRESH_MS = 30_000
 #: the shell's Welcome page ("Flash a new SD card" / "My card is already flashed"); ui/app.py
 WELCOME = "welcome"
+#: "Check the Pi": with the cable in and this PC's keys it resumes setup at the WiFi step
+TESTER = "tester"
 #: after a maintenance-mode switch the Pi restarts; look again after this long
 AFTER_REBOOT_MS = 75_000
+NOTICE_STYLE = ("color: #1e3a8a; background: #eff6ff; border: 1px solid #bfdbfe; "
+                "border-radius: 6px; padding: 6px 8px;")
+
+
+def usb_wifi_notice(status: StationStatus) -> str | None:
+    """What to tell the owner when the app reaches the station over the USB cable and its
+    WiFi isn't working (moved to a new place, router changed); None when there's nothing to
+    say."""
+    if not status.online or status.via != "usb":
+        return None
+    w = status.wifi
+    if w is not None and w.state == "connected" and w.internet:
+        return None
+    if w is not None and w.state == "connected":
+        problem = f"It's on {w.ssid or 'WiFi'}, but that network has no internet."
+    else:
+        problem = "It isn't on WiFi."
+    return (f"Connected to your WeatherPi over the USB cable. {problem} Click Set up WiFi to "
+            "choose a network and type its password: it takes you to the WiFi step of the "
+            "setup. Nothing is erased, and your readings are kept.")
 
 
 def interval_text(seconds: int) -> str:
@@ -161,6 +190,11 @@ class HomeSection(QWidget):
         self.data: HomeData | None = None
         self._loading = False
         self._saving = False
+        self._pi_checking = False
+        self._backing_up = False
+        #: tests replace this (the dialog is opened non-modally)
+        self.station_dialog_factory: Callable[..., QWidget] = StationUpdateDialog
+        self.station_dialog: QWidget | None = None
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -226,15 +260,35 @@ class HomeSection(QWidget):
         grid.setColumnStretch(1, 1)
         sl.addLayout(grid)
         self.problems = CheckList(body)
+        self.problems.action_requested.connect(self._problem_action)
+        self.problems.help_requested.connect(self._problem_help)
         self.problems.hide()
         sl.addWidget(self.problems)
+        # on the USB cable without working WiFi: say how to fix it (the farm case)
+        self.usb_wifi_notice = label("", "Muted")
+        self.usb_wifi_notice.setStyleSheet(NOTICE_STYLE)
+        self.usb_wifi_notice.hide()
+        sl.addWidget(self.usb_wifi_notice)
+        self.usb_wifi_button = QPushButton("Set up WiFi...", body)
+        set_role(self.usb_wifi_button, "primary")
+        self.usb_wifi_button.clicked.connect(self.set_up_wifi)
+        self.usb_wifi_button.hide()
+        # D33: the WeatherPi's software is older than the newest pi-v* release
+        self.station_notice = label("", "Muted")
+        self.station_notice.setStyleSheet(NOTICE_STYLE)
+        self.station_notice.hide()
+        sl.addWidget(self.station_notice)
+        self.update_station_button = QPushButton("Update your station", body)
+        self.update_station_button.clicked.connect(lambda: self.open_station_update("update"))
+        self.update_station_button.hide()
         self.refresh_button = QPushButton("Refresh", body)
         self.refresh_button.clicked.connect(self.refresh)
         self.dashboard_button = QPushButton("Open the dashboard", body)
         set_role(self.dashboard_button, "primary")
         self.dashboard_button.clicked.connect(self._open_dashboard)
         self.dashboard_button.setVisible(bool(self.profile.serve_url))
-        sl.addLayout(_row(self.dashboard_button, self.refresh_button))
+        sl.addLayout(_row(self.usb_wifi_button, self.dashboard_button,
+                          self.update_station_button, self.refresh_button))
         lay.addWidget(self.status_card)
         lay.addStretch(1)
 
@@ -293,6 +347,48 @@ class HomeSection(QWidget):
         self.setup_again_button.clicked.connect(self.setup_again)
         ul.addLayout(_row(self.setup_again_button))
         lay.addWidget(self.setup_card)
+        # D32/D33: the WeatherPi's software, updated from its SD card in this computer
+        self.station_update_card, sul = _card(body, "WeatherPi software")
+        sul.addWidget(label("Updates for the WeatherPi go onto its SD card, using this "
+                            "computer's card reader. It takes about 30 minutes, mostly "
+                            "waiting; the readings and settings are kept.", "Muted"))
+        self.station_sw = label("", "Intro")
+        sul.addWidget(self.station_sw)
+        self.station_update_button = QPushButton("Update the WeatherPi from its SD card...",
+                                                 body)
+        self.station_update_button.clicked.connect(lambda: self.open_station_update("update"))
+        self.station_report_button = QPushButton("Read the update report from the SD card...",
+                                                 body)
+        self.station_report_button.clicked.connect(lambda: self.open_station_update("report"))
+        sul.addLayout(_row(self.station_update_button, self.station_report_button))
+        lay.addWidget(self.station_update_card)
+        # backups: the update's fallback is re-flash + restore (D33)
+        self.backups_card, bl = _card(body, "Backups")
+        bl.addWidget(label("A backup is a copy of the WeatherPi's recorded readings, saved on "
+                           "this computer. Restoring one puts those readings back, for "
+                           "example after its card was re-flashed. Readings it took since "
+                           "the backup are replaced.", "Muted"))
+        self.backup_state = label("", "Intro")
+        bl.addWidget(self.backup_state)
+        self.backup_now_button = QPushButton("Back up now", body)
+        self.backup_now_button.clicked.connect(self.back_up_now)
+        self.restore_button = QPushButton("Restore a backup...", body)
+        self.restore_button.clicked.connect(self.restore_backup)
+        bl.addLayout(_row(self.backup_now_button, self.restore_button))
+        lay.addWidget(self.backups_card)
+        #: tests replace this (no native file dialog offscreen)
+        self.ask_backup_path: Callable[[], str] = self._ask_backup_path
+        self.shutdown_card, shl = _card(body, "Shut down")
+        shl.addWidget(label("Shut the WeatherPi down properly before you unplug it or take its "
+                            "SD card out. To start it again, unplug its power and plug it "
+                            "back in.", "Muted"))
+        self.shutdown_state = label("", "Intro")
+        shl.addWidget(self.shutdown_state)
+        self.shutdown_button = QPushButton("Shut down the WeatherPi...", body)
+        self.shutdown_button.clicked.connect(self.shut_down)
+        shl.addLayout(_row(self.shutdown_button))
+        lay.addWidget(self.shutdown_card)
+        self._show_station_software()
         # D29: updates for this app (it never updates itself; the owner runs the installer)
         self.update_card, upl = _card(body, "WeatherPi Companion updates")
         self.update_state = label(f"You have version {__version__}.", "Muted")
@@ -354,6 +450,206 @@ class HomeSection(QWidget):
             self.wifi_page.panel.reload()
         if key == "settings" and self.ctx.update_info is not None:
             self._show_update(self.ctx.update_info)
+        if key == "settings" and self.monitor is not None:
+            self.check_station_update()
+
+    # ---------------------------------------------------------------- station software (D32)
+
+    def station_version(self) -> str | None:
+        """The WeatherPi's software version, if it has said (agent 2.3.0+)."""
+        info = self.data.status.info if self.data is not None else None
+        return (info.software_version or None) if info is not None else None
+
+    def check_station_update(self) -> None:
+        factory = self.ctx.station_update
+        if factory is None or self._pi_checking or self.ctx.pi_release is not None:
+            return
+        self._pi_checking = True
+
+        def done(rel: Any) -> None:
+            self._pi_checking = False
+            self.ctx.pi_release = rel
+            self._show_station_software()
+
+        def failed(_exc: BaseException) -> None:  # offline etc.: just don't say anything
+            self._pi_checking = False
+
+        run_task(lambda _t: factory().latest_release(), done, on_error=failed, owner=self)
+
+    def station_update_state(self) -> str:
+        """offline | unknown | update | current (``station_update_state``, D33)."""
+        online = self.data is not None and self.data.status.online
+        rel = self.ctx.pi_release
+        return station_update_state(online, self.station_version(),
+                                    rel.version if rel is not None else None)
+
+    def pending_update(self) -> Any:
+        """A ``PendingUpdate`` when the WeatherPi is offline because the update flow backed it
+        up and shut it down (the app was closed before the card step), else None."""
+        factory = self.ctx.station_update
+        if (factory is None or self.profile is None or self.data is None
+                or self.data.status.online):
+            return None
+        try:
+            return factory().load_pending(self.profile.serial)
+        except Exception:  # noqa: BLE001  # a broken record must not break the home screen
+            return None
+
+    def _clear_pending(self) -> None:
+        factory = self.ctx.station_update
+        if factory is not None:
+            with contextlib.suppress(OSError):  # only a convenience record
+                factory().clear_pending()
+
+    def _show_station_software(self) -> None:
+        state = self.station_update_state()
+        have = self.station_version()
+        rel = self.ctx.pi_release
+        pending = self.pending_update() if state == "offline" else None
+        if pending is not None:
+            text = (f"The WeatherPi was backed up and shut down for the update to "
+                    f"{pending.version}. Continue when its SD card is in this computer.")
+        elif state == "offline":
+            text = ("The WeatherPi is offline, so its software can't be checked or updated "
+                    "right now. Updating starts with a backup over the network, so it needs "
+                    "the WeatherPi online.")
+        else:
+            text = (f"Your WeatherPi has software {have}." if have else
+                    "Your WeatherPi has software older than 2.1.0.")
+            if state == "update":
+                text += f" Version {rel.version} is available: update your station."
+            elif state == "current":
+                text += " That's the newest version."
+        self.station_sw.setText(text)
+        can = self.ctx.station_update is not None
+        self.station_update_button.setEnabled(can and (state != "offline"
+                                                        or pending is not None))
+        self.station_update_button.setText("Continue the update..." if pending is not None
+                                           else "Update the WeatherPi from its SD card...")
+        self.station_report_button.setEnabled(can)
+        if self.monitor is not None:  # the Overview notice
+            show = can and (state == "update" or pending is not None)
+            self.update_station_button.setText("Continue update" if pending is not None
+                                               else "Update your station")
+            if pending is not None:
+                self.station_notice.setText(
+                    f"Your WeatherPi was backed up ({pending.backup_summary}) and shut down "
+                    f"for its update to {pending.version}. Click Continue update and put its "
+                    "SD card in this computer.")
+            elif show:
+                self.station_notice.setText(
+                    f"New software for your WeatherPi: version {rel.version} (it has "
+                    f"{have or 'an older version'}). The update goes onto its SD card, "
+                    "using this computer's card reader.")
+            self.station_notice.setVisible(show)
+            self.update_station_button.setVisible(show)
+        self.shutdown_button.setEnabled(state != "offline")
+        self.backup_now_button.setEnabled(state != "offline" and not self._backing_up)
+        self.restore_button.setEnabled(state != "offline" and not self._backing_up)
+
+    def open_station_update(self, mode: str = "update") -> None:
+        factory = self.ctx.station_update
+        if factory is None:
+            return
+        pending = None
+        if mode == "update" and self.station_update_state() == "offline":
+            pending = self.pending_update()
+            if pending is None:
+                return  # D33: no update without a backup over the network first
+            mode = "continue"
+        if self.station_dialog is not None and self.station_dialog.isVisible():
+            self.station_dialog.raise_()
+            return
+        self.station_dialog = self.station_dialog_factory(
+            factory(), self.station_version(), mode=mode, station=self.monitor,
+            serial=self.profile.serial if self.profile else "", pending=pending, parent=self)
+        self.station_dialog.open()
+
+    # ---------------------------------------------------------------- backups
+
+    def back_up_now(self) -> None:
+        mon = self.monitor
+        if mon is None:
+            return
+        self._backup_busy(True, "Backing up (this can take a few minutes)...")
+
+        def done(check: Any) -> None:
+            self._backup_busy(False, f"Backup saved and checked: {check.summary}." if check.ok
+                              else "The backup was made but didn't pass its check: "
+                              + "; ".join(check.problems))
+
+        run_task(lambda _t: mon.backup_now(), done,
+                 on_error=lambda e: self._backup_busy(False, f"The backup didn't work: {e}"),
+                 owner=self)
+
+    def restore_backup(self) -> None:
+        mon = self.monitor
+        path = self.ask_backup_path() if mon is not None else ""
+        if not path:
+            return
+        check = backups.verify_backup(path)
+        if not check.ok:
+            self.backup_state.setText("That backup can't be used: "
+                                      + "; ".join(check.problems))
+            return
+        if not self.confirm(self, "Restore this backup?",
+                            f"{check.summary}.\n\nThe WeatherPi's readings are replaced by "
+                            "the ones in this backup. Readings it took since then are lost "
+                            "(it keeps a copy of its old database, weatherpi.db.pre-restore)."):
+            return
+        self._backup_busy(True, "Restoring...")
+
+        def done(res: Any) -> None:
+            rows = res.rows.get("temperature_readings")
+            self._backup_busy(False, "Restored" + (f": {rows} temperature readings." if
+                                                   rows is not None else "."))
+            self.refresh()
+
+        run_task(lambda _t: mon.restore(Path(path)), done,
+                 on_error=lambda e: self._backup_busy(False, f"Restoring didn't work: {e}"),
+                 owner=self)
+
+    def _backup_busy(self, on: bool, text: str) -> None:
+        self._backing_up = on
+        self.backup_state.setText(text)
+        self._show_station_software()
+
+    def _ask_backup_path(self) -> str:
+        folder = self.ctx.env.app_data.backups_dir
+        path, _ = QFileDialog.getOpenFileName(self, "Choose a backup", str(folder),
+                                              "WeatherPi backup (weatherpi-backup-*.tar.gz)")
+        return path
+
+    # ---------------------------------------------------------------- shut down
+
+    def shut_down(self) -> None:
+        if self.monitor is None or not self.confirm(
+                self, "Shut down the WeatherPi?",
+                "It stops recording until you unplug its power and plug it back in. Use this "
+                "before you unplug it or take its SD card out."):
+            return
+        mon = self.monitor
+        self.shutdown_button.setEnabled(False)
+        self.shutdown_state.setText("Shutting down...")
+
+        def work(_t):
+            mon.shutdown()
+            return mon.wait_until_off()
+
+        def done(off: bool) -> None:
+            self.shutdown_state.setText(
+                "It has shut down. When its green light has been off for 10 seconds, you "
+                "can unplug it." if off else
+                "It's still answering. Give it another minute and try again.")
+            self.shutdown_button.setEnabled(not off)
+            if off:
+                self.refresh()
+
+        def failed(exc: BaseException) -> None:
+            self.shutdown_state.setText(f"Couldn't shut it down: {exc}")
+            self.shutdown_button.setEnabled(True)
+
+        run_task(work, done, on_error=failed, owner=self)
 
     # ---------------------------------------------------------------- app updates (D29)
 
@@ -402,12 +698,44 @@ class HomeSection(QWidget):
         self.ctx.reset_session()
         self.finished.emit(WELCOME)
 
+    def set_up_wifi(self) -> None:
+        """On the USB cable: straight to "Check the Pi", which finds this PC's keys and
+        resumes setup at the WiFi step (no confirm: the button says what it does)."""
+        if self.timer is not None:
+            self.timer.stop()
+        self.ctx.reset_session()
+        self.finished.emit(TESTER)
+
+    def _problem_action(self, check: CheckResult) -> None:
+        """A button on the offline list. Most fixes are "look again"."""
+        a = check.action
+        if a in (Action.INSTALL_TAILSCALE, Action.OPEN_URL):
+            desktop.open_url(check.data.get("url") or "https://tailscale.com/download")
+        elif a == Action.OPEN_TAILSCALE_APP and check.data.get("path"):
+            desktop.open_path(check.data["path"])
+        elif a == Action.RECOVER:
+            self.set_up_wifi()  # "Check the Pi" offers the recovery file over the cable
+        else:
+            self.refresh()
+
+    def _problem_help(self, check: CheckResult) -> HelpDialog | None:
+        mon = self.monitor
+        if mon is None:
+            return None
+        checks = self.problems.checks
+        dlg = HelpDialog(lambda text: mon.ai_help_pack(text, checks + mon.host_checks()),
+                         check.message_for_owner, self)
+        dlg.setModal(True)
+        dlg.show()
+        return dlg
+
     # ---------------------------------------------------------------- lifecycle
 
     def on_enter(self) -> None:
         if self.monitor is None:
             return
         self.refresh()
+        self.check_station_update()
         if self.timer is not None:
             self.timer.start()
         if self.current_page == "wifi":
@@ -417,6 +745,7 @@ class HomeSection(QWidget):
         if self.timer is not None:
             self.timer.stop()
         super().hideEvent(e)
+
 
     # ---------------------------------------------------------------- loading
 
@@ -460,6 +789,7 @@ class HomeSection(QWidget):
         now = datetime.now(UTC)
         v = self.values
         if st.online:
+            self._clear_pending()  # it's running again: a new update starts with a new backup
             via = {"tailscale": "Tailscale", "usb": "the USB cable"}.get(st.via or "", st.via)
             alive = st.sensors is not None and st.sensors.logger.alive
             self.status_line.setText("Your WeatherPi is online and recording." if alive else
@@ -478,16 +808,31 @@ class HomeSection(QWidget):
                               else (w.ssid if w and w.ssid else "not connected"))
             v["link"].setText(via or "–")
             if st.info is not None:
-                v["software"].setText(f"image {st.info.image_version or '?'}, "
+                sw = f"{st.info.software_version}, " if st.info.software_version else ""
+                v["software"].setText(f"{sw}image {st.info.image_version or '?'}, "
                                       f"agent {st.info.agent_version or '?'}")
+        elif self.pending_update() is not None:  # shut down on purpose for its update (D33)
+            self.status_line.setText("Your WeatherPi is shut down for its software update.")
+            self.problems.hide()
+            v["link"].setText("–")
+        elif st.error == "updating":  # installing a network update (D35)
+            self.status_line.setText("Your WeatherPi is installing a software update.")
+            self.problems.set_checks(st.diagnosis)
+            self.problems.show()
+            v["link"].setText("–")
         else:
             self.status_line.setText("We can't reach your WeatherPi right now.")
             self.problems.set_checks(st.diagnosis)
             self.problems.setVisible(bool(st.diagnosis))
             for key in ("link",):
                 v[key].setText("–")
+        notice = usb_wifi_notice(st)
+        self.usb_wifi_notice.setText(notice or "")
+        self.usb_wifi_notice.setVisible(notice is not None)
+        self.usb_wifi_button.setVisible(notice is not None)
         self._show_settings(data)
         self._show_maintenance(data)
+        self._show_station_software()
 
     def _show_settings(self, data: HomeData) -> None:
         online = data.status.online

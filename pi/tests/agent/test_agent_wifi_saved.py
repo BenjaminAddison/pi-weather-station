@@ -5,6 +5,7 @@ import threading
 import pytest
 from agent_helpers import agent_of
 
+import weatherpi
 from weatherpi.agent import AGENT_VERSION
 from weatherpi.agent.fakes import FAKE_PASSWORD, Result
 from weatherpi.agent.wifi import connect_lock_file, parse_props
@@ -40,8 +41,10 @@ def _up_calls(fake) -> int:
 
 
 def test_agent_version_is_2_1_0(client):
-    assert AGENT_VERSION == "2.2.0"
-    assert client.get("/v1/info").json()["agent_version"] == "2.2.0"
+    assert AGENT_VERSION == "2.4.0"
+    info = client.get("/v1/info").json()
+    assert info["agent_version"] == "2.4.0"
+    assert info["software_version"] == weatherpi.__version__  # agent 2.3.0 (D32)
 
 
 def test_saved_empty_and_needs_token(claimed, client):

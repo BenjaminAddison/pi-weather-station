@@ -46,6 +46,8 @@ The docs are the design record: each decision is numbered (D1, D2, ...) in [docs
 | [docs/architecture.md](docs/architecture.md) | Components, how they talk to each other, the security model, and every design decision |
 | [docs/pi-agent-api.md](docs/pi-agent-api.md) | **The contract** between the app and the Pi |
 | [docs/pi-software.md](docs/pi-software.md) | What runs on the Pi: services, paths, users, config, the read-only root |
+| [docs/updating-from-the-sd-card.md](docs/updating-from-the-sd-card.md) | Updating the Pi software from the SD card's boot partition (in the app, D33; `.bat` fallback), and the dry-run checklist |
+| [docs/owner/updating-your-weatherpi.md](docs/owner/updating-your-weatherpi.md) | For owners: installing the new app once by hand, updating the WeatherPi from the app, and the re-flash + restore fallback |
 | [docs/image-build.md](docs/image-build.md) | How the SD card image is built |
 | [docs/companion-app.md](docs/companion-app.md) | The desktop app: screens, host checks, backups, AI help pack, installer |
 | [docs/workstreams.md](docs/workstreams.md) | How the work was split up, plus milestones and conventions |

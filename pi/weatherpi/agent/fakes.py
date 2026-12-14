@@ -16,8 +16,11 @@ Fake world (example data only):
   after `auto_approve_after` seconds -> `serve` works unless `serve_allowed` is False.
 - chpasswd / sshd / systemctl / date / timedatectl / weatherpi-commit-etc calls are recorded
   in memory.
+- ssh-keygen -Y verify (update signatures, D35) checks a fake signature made by `fake_sign()`
+  against the key lines of the allowed-signers file; real signatures are tested separately.
 """
 
+import hashlib
 import json
 import re
 import threading
@@ -31,6 +34,23 @@ from weatherpi.agent.oscmd import Result
 FAKE_PASSWORD = "correct-horse"
 AUTH_URL = "https://login.tailscale.com/a/f4ke0123abcd"
 SERVE_ADMIN_URL = "https://login.tailscale.com/f/serve?node=nFAKE0123CNTRL"
+#: a made-up key for fake update signatures (D35); FakeOS's ssh-keygen trusts what the
+#: allowed-signers file lists, as the real one does
+FAKE_SIGNING_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEexampleUPDATEkey0000000000000000"
+
+
+def fake_signer_line(key: str = FAKE_SIGNING_KEY, principal: str = "weatherpi-update",
+                     namespace: str = "weatherpi-update") -> str:
+    return f'{principal} namespaces="{namespace}" {key} fake-signer\n'
+
+
+def fake_sign(data: bytes, key: str = FAKE_SIGNING_KEY,
+              namespace: str = "weatherpi-update") -> bytes:
+    """A stand-in for `ssh-keygen -Y sign` that FakeOS's `ssh-keygen -Y verify` accepts."""
+    blob = key.split()[1]
+    digest = hashlib.sha256(data).hexdigest()
+    return (f"-----BEGIN SSH SIGNATURE-----\nFAKE {namespace} {digest} {blob}\n"
+            "-----END SSH SIGNATURE-----\n").encode()
 
 
 @dataclass
@@ -640,3 +660,31 @@ class FakeOS:
 
     def _cmd_nft(self, args: list[str], timeout: float, input: str | None) -> Result:
         return Result(0, "table inet weatherpi {\n\t# fake ruleset\n}\n")
+
+    def _cmd_ssh_keygen(self, args: list[str], timeout: float, input: str | None) -> Result:
+        """`ssh-keygen -Y verify -f SIGNERS -I PRINCIPAL -n NAMESPACE -s SIG` with the signed
+        data on stdin, for signatures made by fake_sign()."""
+        def opt(flag: str) -> str:
+            return args[args.index(flag) + 1] if flag in args else ""
+
+        if args[:2] != ["-Y", "verify"]:
+            return Result(1, "", "fake ssh-keygen: only -Y verify")
+        try:
+            with open(opt("-s"), encoding="utf-8") as f:
+                sig = f.read().split("\n")
+            with open(opt("-f"), encoding="utf-8") as f:
+                signers = f.read().splitlines()
+        except (OSError, UnicodeDecodeError) as e:
+            return Result(255, "", f"fake ssh-keygen: {e}")
+        fields = sig[1].split() if len(sig) > 1 else []
+        digest = hashlib.sha256((input or "").encode()).hexdigest()
+        if (len(fields) != 4 or fields[0] != "FAKE" or fields[1] != opt("-n")
+                or fields[2] != digest):
+            return Result(255, "", "Could not verify signature.")
+        for line in signers:
+            parts = line.split()
+            if (parts and not line.startswith("#") and parts[0] == opt("-I")
+                    and f'namespaces="{opt("-n")}"' in parts and fields[3] in parts):
+                return Result(0, f'Good "{opt("-n")}" signature for {opt("-I")} with ED25519 '
+                                 "key SHA256:fake\n")
+        return Result(255, "", "Could not verify signature.")

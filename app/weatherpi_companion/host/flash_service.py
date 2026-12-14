@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 
+from ..releases import RELEASES_API_URL
 from . import flash_image
 from .flash import CardScan, Disk, FlashResult, list_disks, revalidate, scan_cards
 from .flash_errors import FlashError
@@ -27,7 +28,7 @@ class FlashService:
         self.platform = platform
         self.client = client
         self.launcher = launcher
-        self.release_url = release_url or flash_image.LATEST_RELEASE_URL
+        self.release_url = release_url or RELEASES_API_URL
 
     @property
     def images_dir(self) -> Path:

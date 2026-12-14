@@ -14,6 +14,7 @@ from collections.abc import Callable
 from weatherpi import paths
 from weatherpi.agent.errors import ApiError
 from weatherpi.agent.oscmd import Runner
+from weatherpi.fsutil import write_atomic
 
 log = logging.getLogger("weatherpi.agent")
 
@@ -75,11 +76,8 @@ class StorageManager:
             raise ApiError(500, "internal", "cmdline.txt is missing or empty")
         if overlay:
             args.insert(0, OVERLAY_ARG)
-        # cmdline.txt must stay one line; write in place and fsync (FAT, no atomic rename)
-        with open(paths.BOOT_CMDLINE_TXT, "w", encoding="utf-8", newline="\n") as f:
-            f.write(" ".join(args) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+        # one line, LF; temp file -> rename -> sync, so a power cut can't truncate it (FAT)
+        write_atomic(paths.BOOT_CMDLINE_TXT, (" ".join(args) + "\n").encode("utf-8"))
 
     def commit_etc(self, *files: str) -> bool:
         """Copy changed /etc files to the read-only lower root so they survive a reboot.

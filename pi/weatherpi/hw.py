@@ -4,6 +4,7 @@ Shared by the logger (W1) and the agent (W2). Keep the public functions stable.
 """
 
 import glob
+import math
 import os
 import threading
 import time
@@ -16,6 +17,20 @@ LED_DIR = str(paths.ROOT / "sys/class/leds/ACT")
 
 
 # ---------- temperature (DS18B20 over 1-Wire sysfs) ----------
+
+#: DS18B20 values that are never real readings (D30): 85.0 °C is the power-on reset value
+#: (read before a conversion finished, e.g. after a brown-out), -127.0 °C is what drivers
+#: report for a lost or disconnected probe. Both pass the CRC check, so they need their own.
+INVALID_TEMPS_C = (85.0, -127.0)
+
+
+def is_valid_temp(celsius: float | None) -> bool:
+    """True for a usable reading: not missing, not NaN, not a DS18B20 sentinel value.
+
+    The logger drops invalid polls before averaging; ``db.VALID_TEMP_SQL`` is the same rule
+    in SQL, for rows stored before 2.1.0.
+    """
+    return celsius is not None and not math.isnan(celsius) and celsius not in INVALID_TEMPS_C
 
 class _FakeTemp:
     present = True

@@ -73,10 +73,10 @@ def test_latest_release_and_download_via_service(tmp_path):
 
     def handle(req: httpx.Request) -> httpx.Response:
         if req.url.host == "api.github.com":
-            return httpx.Response(200, json={"tag_name": "v1", "assets": [
+            return httpx.Response(200, json=[{"tag_name": "v1", "assets": [
                 {"name": name, "size": len(data), "browser_download_url": f"https://dl/{name}"},
                 {"name": name + ".sha256", "size": 90,
-                 "browser_download_url": f"https://dl/{name}.sha256"}]})
+                 "browser_download_url": f"https://dl/{name}.sha256"}]}])
         if req.url.path.endswith(".sha256"):
             return httpx.Response(200, text=f"{sha}  {name}\n")
         return httpx.Response(200, content=data)

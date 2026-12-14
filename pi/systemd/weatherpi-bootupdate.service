@@ -1,0 +1,20 @@
+[Unit]
+Description=WeatherPi: start an update copied to the SD card's boot partition (D32)
+# Cheap skip on a normal boot: nothing to do without an update folder.
+ConditionPathExists=/boot/firmware/weatherpi-update/update.sh
+After=local-fs.target
+# If it reboots into an update, don't start logging just to be stopped again.
+Before=weatherpi-logger.service weatherpi-web.service weatherpi-agent.service
+
+[Service]
+Type=oneshot
+# Edits /boot/firmware/cmdline.txt and reboots: root, no sandboxing.
+User=root
+Environment=PYTHONPATH=/opt/weatherpi PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/weatherpi/scripts/weatherpi-bootupdate.sh
+TimeoutStartSec=2min
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

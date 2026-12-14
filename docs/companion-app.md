@@ -78,9 +78,10 @@ Once setup is done the window becomes the **home app** (D28): setup's step list 
 
 - **Status card:** online/offline, last heartbeat, temperature, rain today (mm), WiFi signal, uptime, disk, image version. Refreshes every 30 s while it's open.
 - **Dashboard tab:** the station's web dashboard (D24) embedded with `QWebEngineView`, loading `serve_url` over Tailscale. It's the same page any device on the tailnet sees.
-- **Buttons:** Open dashboard in browser · Back up now · Restore… · Get AI help · Change WiFi · Change password · Reboot / Shut down · Advanced (open an SSH terminal, show the IPs).
+- **Buttons:** Open dashboard in browser · Back up now · Restore… · Get AI help · Set up WiFi... (on the USB cable only, see above) · Change password · Reboot / Shut down · Advanced (open an SSH terminal, show the IPs).
 - **Starts Tailscale on this PC** (2026-11-19): Tailscale sometimes doesn't start with Windows. Before connecting (whenever it isn't already talking to the Pi over Tailscale, at most every 2 minutes) `StationMonitor.ensure_tailscale()` checks the host: `Stopped` → `tailscale up` (reconnects, no login); `NoState` or no backend → starts the tray app `tailscale-ipn.exe` if it isn't running; then waits up to 30 s for `Running`. It never signs in by itself (`NeedsLogin` is left to the offline diagnosis). If Tailscale comes up while the app is on the USB cable, it reconnects over Tailscale.
-- **If it's offline**, the app works out what's wrong (host Tailscale down? Pi not seen in the tailnet? last seen when?) and suggests the next step (power? WiFi changed? plug in USB to fix the WiFi).
+- **If it's offline**, the app works out what's wrong (host Tailscale down? Pi not seen in the tailnet? last seen when?) and suggests the next step (power? WiFi changed?). While the cable isn't plugged in, the list always ends with **try the USB cable** (`try_usb`: unplug PWR first, then the cable in USB): it works without internet on either side, and the home screen falls back to it by itself. The list's buttons work: *Check again* / *Try again* look again, *Install Tailscale* opens the download, *Use my recovery file* goes to Check the Pi, and *Get help* builds the AI pack.
+- **On the USB cable without working WiFi** (2026-12-14; a client moved the station to a farm with a different WiFi and couldn't find how to fix it): the Overview says so and shows **Set up WiFi...**, which goes straight to Check the Pi; with this PC's keys that resumes setup at the WiFi step (page 5). Nothing is erased. Not shown over Tailscale or when WiFi and internet are up.
 - **Tray icon** (P): shows a badge when the station has been offline longer than `stale_threshold`.
 - **Measurements card (D26):** "Save a temperature reading every [5 minutes ▾]" with the choices from `GET /v1/settings` (shown as 1, 5, 10, 15, 30, 60 minutes) and a Save button (`PUT /v1/settings`). Help text: more often gives more detail in the charts; less often keeps the database smaller; rain is always counted tip by tip. If the agent answers `404`, the card says the WeatherPi's software is too old and suggests re-flashing with the latest image.
 - **App updates (D29), under Settings:** "WeatherPi Companion updates": the installed version, **Check for updates**, and **Download update** when a newer release exists. The same start-up check drives a bar above every page (setup and home).
@@ -228,4 +229,87 @@ A GitHub Actions workflow (`.github/workflows/release.yml`) so the owner just do
 ## Implementation notes (Companion 0.2.2, 2026-12-06)
 
 - **First WiFi scan on a fresh Pi came back empty** (found in the hand-off test on image 2026.12.01-1, agent 2.2.0). On the first boot with the read-only root the WiFi radio starts rfkill-blocked; the agent's scan unblocks it and runs `nmcli device wifi list --rescan yes` about a second before `wlan0` is ready, falls back to `--rescan no` and answers `{"networks": []}`. The owner saw "The WeatherPi can't see any WiFi networks". Fixed **in the app** so no new image is needed: `SetupSession.scan_wifi(attempts=3, delay=3.0)` retries an empty list (errors aren't retried), and the busy text says "up to 15 seconds". Tests: `test_flows.py` (`FakeAgent.empty_scans`). A proper agent-side fix (wait for the device to leave `unavailable` after `ensure_radio()`) is still worth doing in the next image.
-- **Update check (D29):** `updates.py` (`check_for_update`, `parse_latest`, `parse_version`; Qt-free, reuses `flash_image.LATEST_RELEASE_URL`). `AppContext.update_checker` is set by `run()` only, so tests never reach GitHub unless they set a fake; `AppContext.update_info` holds the last answer for the bar and the Settings card. `MainWindow.check_for_update()` runs once at start (not with `--only`). Tests: `test_updates.py`, `test_ui_updates.py`.
+- **Update check (D29):** `updates.py` (`check_for_update`, `parse_latest`, `parse_version`; Qt-free, then reused `flash_image.LATEST_RELEASE_URL`; since 0.3.0 both use `releases.py`, D33). `AppContext.update_checker` is set by `run()` only, so tests never reach GitHub unless they set a fake; `AppContext.update_info` holds the last answer for the bar and the Settings card. `MainWindow.check_for_update()` runs once at start (not with `--only`). Tests: `test_updates.py`, `test_ui_updates.py`.
+
+## Implementation notes (Companion 0.3.0, 2026-12-11): station updates (D33)
+
+- **Release selection** (`releases.py`, Qt-free): `fetch_releases` reads
+  `/releases?per_page=100`; `candidates(releases, prefix)` keeps published releases whose tag
+  starts with the prefix (`v` doesn't match `pi-v2.1.0`), highest version first (numeric,
+  trailing zeros ignored; ties by `published_at`). Users: `updates.check_for_update` (`v*`),
+  `host/flash_image.latest_release` (highest `v*` that has an image + `.sha256`; a release with
+  only the installer is skipped), `host/station_update.latest_pi_release` (`pi-v*` with
+  `WeatherPi-update-<v>.zip` + `.sha256`; `-TEST-` packages never match).
+- **Core** (`host/station_update.py`, Qt-free): download (sha256, `.part` then rename, an older
+  cached package is removed), `open_package` (refuses `..` paths; finds
+  `files/weatherpi-update/manifest.env`; `verify_sums`; flags `WEATHERPI_UPDATE_TEST_FAIL`),
+  `find_cards` (removable and fixed drives, `SEM_FAILCRITICALERRORS` so empty reader slots don't
+  pop up "no disk"), `card_status` (`STATE`, armed or not, the log's `== RESULT: … ==`),
+  `apply_package` (copy to `weatherpi-update.new` with fsync, `verify_sums` on the card, rename,
+  then `cardupdate.arm`), `rearm`, `undo`, `write_atomic` (temp + fsync +
+  `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`), `station_update_state` (offline / unknown /
+  update / current; online without `software_version` = update). `StationUpdateService` wraps it
+  for the UI; `AppContext.station_update` is set by `run()` only, so tests never reach GitHub.
+- **`host/cardupdate.py` is a verbatim copy of `pi/weatherpi/cardupdate.py`** (PyInstaller only
+  packs `app/`). `app/tests/test_station_update.py` checks they're byte-identical and runs the
+  shared `pi/tests/data/cmdline_cases.json` against the app copy. Change the Pi one and copy it.
+- **UI:** `ui/widgets/stationupdate.py` (`StationUpdateDialog`, pages get → safe → card → done,
+  report mode card → report; polls for the card every 2 s; file dialogs are replaceable
+  callables for tests). The "safe" step is `StationMonitor.backup_now` (verified), then
+  `shutdown()` and `wait_until_off()` (polls `/v1/info` until it stops answering, 90 s); a
+  failed backup stops the flow, a shutdown that isn't confirmed is retried without a new backup.
+  `HomeSection`: the Overview notice + **Update your station** (only for `update`), the Settings
+  cards *WeatherPi software*, *Backups* (`back_up_now`, `restore_backup`: `verify_backup` first,
+  then a confirm with the manifest summary, then `StationMonitor.restore`) and *Shut down*.
+  Backup, restore, shutdown and the update need the station online; reading a report doesn't.
+- **Closed after the shutdown:** the dialog's `_off` saves a `PendingUpdate`
+  (`station_update.save_pending`, `station-updates/pending.json`, written temp + replace) when it
+  has a serial, the package and a verified backup. `HomeSection.pending_update()` loads it only
+  while the station is offline (`load_pending`: same serial, under `PENDING_MAX_AGE` = 24 h,
+  backup and package files still there); then the status line says "shut down for its software
+  update", the diagnosis list is hidden, and the Overview button reads **Continue update**
+  (dialog mode `continue`: re-opens the saved package, starts at the card page). Seeing the
+  station online clears the record (`_clear_pending`), so a later update makes a new backup.
+- Tests: `test_releases.py`, `test_station_update.py` (real temp "cards", real `MoveFileExW` on
+  Windows), `test_ui_stationupdate.py` (the real service over temp folders, a fake station),
+  and the updated `test_updates.py` / `test_flash_image.py` / `test_flash_service.py`.
+
+## Implementation notes (Companion 0.3.0, 2026-12-14): updates over the network (D35)
+
+- **Route:** after *get*, `_choose_route` asks `StationMonitor.update_status()`
+  (`GET /v1/system/update`; `None` on a 404 = agent before 2.4.0). The dialog goes to the
+  **net** page when that says `wireless` and the package is signed (`UpdatePackage.signed`:
+  `manifest.env.sig` is there; the app doesn't check it, the Pi does); otherwise, or when the
+  question fails, to D33's **safe** page. *Use the SD card instead* switches by hand.
+- **Net page:** *Back up and install* → `_back_up` (the same verified backup as the card route;
+  done once per dialog) → `_send` (worker): `send_update(zip, version)`, then
+  `wait_for_update(id, version, progress, cancelled)` → the **net_done** page per
+  `UpdateOutcome.state` (`NET_OUTCOMES`): `done`, `failed` (log shown, *Copy the log*,
+  *Save the log as a file...*), `cancelled`, `not_received` (*Try again*: sends again, no new
+  backup), `timeout`, `stopped` (the dialog was closed; `done()` cancels the wait, the Pi
+  carries on). A refusal (`AgentError` with a status) stays on the net page with the owner text
+  for `net_<code>` (`ERRORS`), or "The WeatherPi refused the update: <its message> Nothing was
+  changed." for codes the app doesn't know; a 401 says to reconnect with the recovery file. A
+  lost answer (status 0) isn't an error: the wait finds out whether it arrived.
+- **`StationMonitor` (Qt-free):** `send_update` and `wait_for_update` use **their own
+  connection** (`_own_connection`, the usual Tailscale-then-USB `connect`), never `self.conn`,
+  which the home screen's refresh closes when a request fails. `wait_for_update` polls every
+  `UPDATE_POLL_S` (15 s) for up to `UPDATE_WAIT_S` (40 min); a connection error just means
+  "installing" and is retried; progress phases `restarting` (answering, still `armed`),
+  `installing` (not answering), `checking` (answering, not finished). `update_outcome()`
+  matches on the package id only; `done` with another `software_version` counts as `failed`.
+  "Didn't arrive" = it answers with another id and `receiving` is false (it arms before it
+  answers the upload). `drop()` reads `self.conn` once, so two threads dropping can't crash.
+- **"Installing" on the home screen:** `send_update` stores `update_sent_at` and
+  `update_sent_version` in the station profile (also when the answer was lost);
+  `wait_for_update` clears them when it gets an outcome, and `refresh()` when the station
+  answers with that version. While they're set and under `UPDATE_WAIT_S` old,
+  `refresh()` returns `error="updating"` with a single `updating` check (leave it plugged in)
+  instead of `diagnose_offline` (whose `try_usb` tells the owner to unplug it); the status line
+  reads "Your WeatherPi is installing a software update."
+- Tests: `test_station_netupdate.py` (the monitor against the fake agent, which accepts a
+  package, stops answering for N requests and then reports `done` or `failed`, or loses the
+  answer with or without the package arriving), `test_ui_netupdate.py` (the dialog with a fake
+  station, and the home screen's installing state).
+  `FakeAgent` now stops answering after `POST /v1/system/shutdown` and can report
+  `software_version`.

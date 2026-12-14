@@ -1,10 +1,18 @@
-"""SQLite layer (WAL). Schema unchanged from v1 so v1 backups restore cleanly."""
+"""SQLite layer (WAL). Schema unchanged from v1 so v1 backups restore cleanly.
+
+Timestamps are ISO 8601 text in aware UTC (``datetime.isoformat()``, e.g.
+``2026-12-11T08:15:00.123456+00:00``; v1 wrote the same format), so range queries compare
+strings against bounds made the same way. Always pass aware UTC datetimes as bounds.
+"""
 
 import sqlite3
 import threading
+from collections.abc import Iterable
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+
+from weatherpi.hw import INVALID_TEMPS_C
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS temperature_readings (
@@ -25,6 +33,19 @@ CREATE INDEX IF NOT EXISTS idx_rain_timestamp ON rain_events(timestamp);
 """
 
 TABLES = ("temperature_readings", "rain_events")
+
+#: ``hw.is_valid_temp`` as SQL, for the daily statistics (D30). The logger drops these values
+#: before averaging since 2.1.0; older rows (or a window where every poll was bad) can still
+#: hold them. NULL can't be stored (NOT NULL), but is excluded anyway.
+def valid_temp_sql(column: str = "temp_c") -> str:
+    invalid = ", ".join(repr(float(v)) for v in INVALID_TEMPS_C)
+    return f"{column} IS NOT NULL AND {column} NOT IN ({invalid})"
+
+
+VALID_TEMP_SQL = valid_temp_sql()
+
+#: days per statement in daily_temperature_extremes (3 bound parameters each)
+_DAYS_PER_QUERY = 300
 
 
 class Database:
@@ -83,14 +104,82 @@ class Database:
             row = conn.execute("SELECT value FROM status WHERE key = ?", ("last_alive",)).fetchone()
             return datetime.fromisoformat(row[0]) if row and row[0] else None
 
-    def get_temperature_range(self, start: datetime, end: datetime) -> list[dict]:
+    def get_temperature_range(
+        self, start: datetime, end: datetime, *, valid_only: bool = False
+    ) -> list[dict]:
+        """Readings with ``start <= timestamp <= end``. ``valid_only`` leaves out the DS18B20
+        sentinel rows (D30), for the dashboard; the CSV export keeps every stored row."""
+        valid = f" AND {VALID_TEMP_SQL}" if valid_only else ""
         with self._get_conn() as conn:
             cursor = conn.execute(
                 "SELECT timestamp, temp_c FROM temperature_readings "
-                "WHERE timestamp >= ? AND timestamp <= ? ORDER BY timestamp",
+                f"WHERE timestamp >= ? AND timestamp <= ?{valid} ORDER BY timestamp",
                 (start.isoformat(), end.isoformat()),
             )
             return [{"timestamp": r[0], "temp_c": r[1]} for r in cursor.fetchall()]
+
+    def first_temperature_time(self) -> datetime | None:
+        """The oldest stored temperature's timestamp (an index lookup), or None."""
+        with self._get_conn() as conn:
+            (first,) = conn.execute("SELECT MIN(timestamp) FROM temperature_readings").fetchone()
+            return datetime.fromisoformat(first) if first else None
+
+    def temperature_extremes(self, start: datetime, end: datetime) -> dict:
+        """Lowest and highest valid reading with ``start <= timestamp < end`` (D30).
+
+        Returns ``{"count", "min_c", "min_at", "max_c", "max_at"}``; the values are None when
+        there's no valid reading. On a tie the earliest reading wins. Runs in SQLite on the
+        timestamp index; no rows are loaded into Python.
+        """
+        bounds = (start.isoformat(), end.isoformat())
+        where = f"timestamp >= ? AND timestamp < ? AND {VALID_TEMP_SQL}"
+        with self._get_conn() as conn:
+            (count,) = conn.execute(
+                f"SELECT COUNT(*) FROM temperature_readings WHERE {where}", bounds
+            ).fetchone()
+            out = {"count": count, "min_c": None, "min_at": None, "max_c": None, "max_at": None}
+            if count:
+                for key, order in (("min", "ASC"), ("max", "DESC")):
+                    ts, temp_c = conn.execute(
+                        f"SELECT timestamp, temp_c FROM temperature_readings WHERE {where} "
+                        f"ORDER BY temp_c {order}, timestamp ASC LIMIT 1",
+                        bounds,
+                    ).fetchone()
+                    out[f"{key}_c"], out[f"{key}_at"] = temp_c, ts
+            return out
+
+    def daily_temperature_extremes(
+        self, days: Iterable[tuple[str, datetime, datetime]]
+    ) -> list[dict]:
+        """Min and max of the valid readings for each ``(label, start, end)`` day (D30).
+
+        ``start``/``end`` are the day's local midnights in UTC (``end`` exclusive), so days
+        follow the station's timezone, DST included. One GROUP BY per batch of days; the days
+        are the outer loop of the join so each day is an index range on ``timestamp``.
+        Days without a valid reading are left out. Returns ``[{"date", "count", "min_c",
+        "max_c"}]`` in the order of the days.
+        """
+        days = [(label, s.isoformat(), e.isoformat()) for label, s, e in days]
+        out: list[dict] = []
+        with self._get_conn() as conn:
+            for i in range(0, len(days), _DAYS_PER_QUERY):
+                batch = days[i : i + _DAYS_PER_QUERY]
+                values = ", ".join(["(?, ?, ?)"] * len(batch))
+                params = [p for day in batch for p in day]
+                rows = conn.execute(
+                    f"WITH days(day, day_start, day_end) AS (VALUES {values}) "
+                    "SELECT d.day, COUNT(t.temp_c), MIN(t.temp_c), MAX(t.temp_c) "
+                    # CROSS JOIN keeps `days` as the outer loop (SQLite doesn't reorder it)
+                    "FROM days AS d CROSS JOIN temperature_readings AS t "
+                    "WHERE t.timestamp >= d.day_start AND t.timestamp < d.day_end "
+                    f"AND {valid_temp_sql('t.temp_c')} "
+                    "GROUP BY d.day ORDER BY d.day",
+                    params,
+                ).fetchall()
+                out += [
+                    {"date": day, "count": n, "min_c": lo, "max_c": hi} for day, n, lo, hi in rows
+                ]
+        return out
 
     def get_rain_range(self, start: datetime, end: datetime) -> list[datetime]:
         with self._get_conn() as conn:

@@ -114,3 +114,7 @@ class OpLock:
 
     def __exit__(self, *exc) -> None:
         self._lock.release()
+
+    @property
+    def locked(self) -> bool:
+        return self._lock.locked()

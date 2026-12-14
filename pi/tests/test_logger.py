@@ -92,6 +92,32 @@ def test_none_readings_are_skipped_in_average(db):
     assert [t["temp_c"] for t in temps] == [15.0]
 
 
+def test_ds18b20_sentinels_are_dropped_before_averaging(db):
+    # 85 °C (power-on reset) and -127 °C (lost probe) must not be averaged in (D30): one of
+    # them among a handful of real polls would shift the stored value by several degrees.
+    clock = FakeClock()
+    lg = make_logger(db, clock, [18.0, 85.0, 20.0, -127.0, float("nan")], poll=60, write=240)
+    lg.start()
+    for _ in range(5):
+        lg.step()
+        clock.sleep(60)
+    assert [t["temp_c"] for t in all_temps(db)] == [19.0]
+
+
+def test_only_sentinels_write_nothing_and_log_once(db, caplog):
+    clock = FakeClock()
+    lg = make_logger(db, clock, [85.0] * 6 + [21.0], poll=30, write=60)
+    lg.start()
+    with caplog.at_level("WARNING", logger="weatherpi.logger"):
+        for _ in range(6):
+            lg.step()
+            clock.sleep(30)
+    assert all_temps(db) == []
+    assert sum("not a real reading" in r.message for r in caplog.records) == 1
+    lg.step()  # a real reading again, on a write boundary: stored on its own
+    assert [t["temp_c"] for t in all_temps(db)] == [21.0]
+
+
 def test_sensor_absent_never_writes_or_crashes(db):
     clock = FakeClock()
     lg = make_logger(db, clock, [None] * 50, poll=30, write=60, heartbeat=120)
