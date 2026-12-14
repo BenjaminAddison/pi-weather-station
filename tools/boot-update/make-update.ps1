@@ -105,9 +105,13 @@ $sumsText = ($lines -join "`n") + "`n"
 $sumsBytes = $utf8.GetBytes($sumsText)
 [IO.File]::WriteAllBytes((Join-Path $upd 'SHA256SUMS'), $sumsBytes)
 $sumsHash = -join ($sha.ComputeHash($sumsBytes) | ForEach-Object { $_.ToString('x2') })
-$id = $sumsHash.Substring(0, 16)
-
 $built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+# The id names this build, not just its files: a dry-run package (-TestFailAt) or a different
+# -TzIfUtc from the same tree must not share an id with the normal one, or the WeatherPi and
+# the card script treat the second as "already tried" and skip it.
+$idSource = "$sumsHash`n$built`n$TzIfUtc`n$TestFailAt`n"
+$id = (-join ($sha.ComputeHash($utf8.GetBytes($idSource)) | ForEach-Object { $_.ToString('x2') })).Substring(0, 16)
+
 $manifest = "WEATHERPI_UPDATE_VERSION=$version`nWEATHERPI_UPDATE_ID=$id`nWEATHERPI_UPDATE_BUILT=$built`n" +
     "WEATHERPI_UPDATE_COMMIT=$commit`nWEATHERPI_UPDATE_TZ_IF_UTC=$TzIfUtc`n" +
     "WEATHERPI_UPDATE_SUMS_SHA256=$sumsHash`n"  # D35: the signature on manifest.env covers every file

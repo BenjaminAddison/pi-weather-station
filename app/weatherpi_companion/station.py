@@ -100,6 +100,15 @@ def update_outcome(status: UpdateStatus, update_id: str, version: str
     return UpdateOutcome(status.state, status.software_version, status.result, status.log)
 
 
+def _same_report(status: UpdateStatus, before: UpdateStatus | None) -> bool:
+    """``status`` is still the finished report from before the send: a package that arrives is
+    armed first (state "armed"), so an unchanged final report means it never arrived."""
+    if before is None or before.state not in ("done", "failed", "cancelled"):
+        return False
+    key = ("state", "update_id", "version", "result", "log")
+    return all(getattr(status, k) == getattr(before, k) for k in key)
+
+
 @dataclass
 class StationStatus:
     online: bool
@@ -260,6 +269,8 @@ class StationMonitor:
         #: saved WiFi networks (D28); never removes the one in use (it may carry the link)
         self.wifi = SavedNetworks(self._require_client, allow_forget_in_use=False)
         self._ts_tried_at: float | None = None
+        #: the station's update report just before the last send_update (see wait_for_update)
+        self._update_before: UpdateStatus | None = None
         #: last result of ensure_tailscale(), for tests and the log
         self.tailscale_start: str | None = None
 
@@ -430,6 +441,10 @@ class StationMonitor:
             raise AgentError("not_sent", "The WeatherPi isn't reachable, so the update wasn't "
                              "sent. Nothing was changed.")
         try:
+            try:
+                self._update_before = conn.client.update_status()
+            except AgentError:
+                self._update_before = None
             result = conn.client.send_update(zip_path)
         except AgentError as exc:
             if exc.status == 0:  # cut off: it may have arrived; wait_for_update finds out
@@ -479,6 +494,7 @@ class StationMonitor:
         sleep = self.env.sleep or time.sleep
         start = self.env.clock()
         conn: Connection | None = None
+        before = self._update_before
         try:
             while True:
                 elapsed = self.env.clock() - start
@@ -492,21 +508,29 @@ class StationMonitor:
                         conn = self._own_connection()
                     if conn is not None:
                         status = conn.client.update_status()
-                        outcome = update_outcome(status, update_id, version)
+                        # the same package sent again (same id) after it had finished: the
+                        # unchanged old report is not this send's outcome
+                        stale = _same_report(status, before)
+                        if not stale:
+                            before = None  # it acted on this send: later reports are new
+                        outcome = None if stale else update_outcome(status, update_id, version)
                         if outcome is not None:
                             self._remember(conn.client.info())
                             self._clear_updating()
                             return outcome
-                        if status.update_id != update_id and not status.receiving:
+                        if (status.update_id != update_id or stale) and not status.receiving:
                             # it arms the update before it answers the upload, so its folder
                             # would be ours by now: the upload never arrived whole
                             self._clear_updating()
                             return UpdateOutcome("not_received", status.software_version)
                         phase = "restarting" if status.state == "armed" else "checking"
+                    else:
+                        before = None  # not answering: restarting for this send
                 except AgentError as exc:
                     if conn is not None:
                         conn.client.close()
                         conn = None
+                    before = None  # not answering: restarting for this send
                     if exc.status == 401:  # shouldn't happen: the token lives on /data
                         raise
                 if progress is not None:

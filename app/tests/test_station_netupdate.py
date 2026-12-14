@@ -121,6 +121,34 @@ def test_cut_off_upload_is_reported_as_not_received(app_data, pkg):
     assert not mon.updating()
 
 
+def test_same_package_again_cut_off_is_not_the_old_result(app_data, pkg):
+    """The identical package (same id) sent again after it failed, and cut off on the way:
+    the station's unchanged old "failed" report is not this send's outcome."""
+    agent = updatable(update_finish="failed")
+    mon, _ = setup_station(app_data, agent)
+    mon.send_update(pkg, "2.2.0")
+    assert mon.wait_for_update(ID, "2.2.0", every=5).state == "failed"
+    agent.update_cut_off = True
+    with pytest.raises(AgentError):
+        mon.send_update(pkg, "2.2.0")
+    outcome = mon.wait_for_update(ID, "2.2.0", every=5)
+    assert outcome.state == "not_received"
+    assert not mon.updating()
+
+
+def test_same_package_again_that_fails_again_reports_it(app_data, pkg):
+    """Sent again and it arrives: it fails the same way, with the same report as before; that's
+    still this send's outcome (the station armed it and restarted in between)."""
+    agent = updatable(update_finish="failed")
+    mon, _ = setup_station(app_data, agent)
+    mon.send_update(pkg, "2.2.0")
+    first = mon.wait_for_update(ID, "2.2.0", every=5)
+    mon.send_update(pkg, "2.2.0")
+    again = mon.wait_for_update(ID, "2.2.0", every=5)
+    assert again.state == "failed" and again.log == first.log
+    assert agent.update_posts == 2
+
+
 def test_station_that_never_comes_back_times_out(app_data, pkg):
     agent = updatable(update_finish=None)
     mon, _ = setup_station(app_data, agent)

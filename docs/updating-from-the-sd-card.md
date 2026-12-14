@@ -285,7 +285,8 @@ that only installs from the card. Release packages must be signed.
 The version is `pi/weatherpi/__init__.py`'s. The package holds the `pi/` files git tracks or
 would add (not `pi/tests`), and refuses a text file with a CR. It warns if `pi/` has uncommitted
 changes; build what you send from a commit. `manifest.env` holds the version, the update id (the
-first 16 hex digits of the SHA-256 of `SHA256SUMS`), the full SHA-256 of `SHA256SUMS`
+first 16 hex digits of the SHA-256 of `SHA256SUMS`' hash, the build time, `-TzIfUtc` and
+`-TestFailAt`, so every build, including a dry-run package, has its own id), the full SHA-256 of `SHA256SUMS`
 (`WEATHERPI_UPDATE_SUMS_SHA256`, D35), the build time and commit, and the time-zone setting.
 
 ## Releasing
