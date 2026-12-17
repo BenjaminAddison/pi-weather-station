@@ -3,6 +3,12 @@
 Timestamps are ISO 8601 text in aware UTC (``datetime.isoformat()``, e.g.
 ``2026-12-11T08:15:00.123456+00:00``; v1 wrote the same format), so range queries compare
 strings against bounds made the same way. Always pass aware UTC datetimes as bounds.
+
+Durability: ``synchronous=FULL``. In WAL mode ``NORMAL`` doesn't fsync the WAL at commit (only
+at checkpoints, every ~1000 pages), so a power cut could take every rain tip since the last
+checkpoint with it, even though each insert had "succeeded" (tests/test_db_durability.py
+shows it with a simulated power cut). The station writes a handful of rows an hour, so one
+fsync per commit costs nothing measurable and very little SD wear.
 """
 
 import sqlite3
@@ -58,7 +64,7 @@ class Database:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA synchronous=FULL")
         conn.execute("PRAGMA busy_timeout=5000")
         return conn
 
