@@ -186,3 +186,71 @@ def test_clock_synchronized_reading(monkeypatch, tmp_path, state, flag, expected
         flag_file.touch()
     monkeypatch.setattr(sysclock, "TIMESYNC_FLAG", flag_file)
     assert sysclock.synchronized() is expected
+
+
+def test_rows_fixed_when_companion_sets_the_clock_offline(tmp_path):
+    """No network: after a power cut the clock restarts days behind. When the Companion app
+    sets the time (still not NTP-synchronized) the rows logged since boot are corrected, and
+    stay tracked so a later NTP sync can still fix them."""
+    db = Database(tmp_path / "w.db")
+    clock = SteppedClock()                      # three-ish months behind, never "synced"
+    lg = make(db, clock, readings=[20.0] * 60, synced=lambda: clock.synced)
+    lg.start()
+    clock.sleep(60)
+    lg.rain_sensor.simulate_tip()               # really at T0+60
+    for _ in range(10):
+        lg.step()
+        clock.sleep(30)
+    assert all_rain(db) == [WAY_BACK + timedelta(seconds=60)]
+    clock.offset = timedelta(seconds=3)         # Companion sets the phone's time: 3 s fast
+    lg.step()
+    assert all_rain(db) == [T0 + timedelta(seconds=63)]
+    temps = all_temps(db)
+    assert [datetime.fromisoformat(t["timestamp"]) for t in temps] == [T0 + timedelta(seconds=303)]
+    assert lg.clock_fix.pending == 2            # still tracked: not NTP time yet
+    clock.sleep(30)
+    lg.step()                                   # no further step: nothing rewritten
+    assert all_rain(db) == [T0 + timedelta(seconds=63)]
+    clock.sync()                                # NTP later: removes the phone's 3 s
+    lg.step()
+    assert all_rain(db) == [T0 + timedelta(seconds=60)]
+    assert lg.clock_fix.pending == 0
+
+
+def test_rows_after_a_step_are_not_moved_again(tmp_path):
+    db = Database(tmp_path / "w.db")
+    clock = SteppedClock()
+    lg = make(db, clock, synced=lambda: False)
+    lg.start()
+    lg.rain_sensor.simulate_tip()               # T0+0 written as WAY_BACK
+    clock.offset = timedelta(0)                 # set by the Companion app
+    lg.rain_sensor.simulate_tip()               # T0+0 again, already right
+    clock.sleep(30)
+    lg.step()
+    assert all_rain(db) == [T0, T0]
+    clock.sleep(30)
+    lg.step()
+    assert all_rain(db) == [T0, T0]
+
+
+def test_failed_correction_is_retried_without_another_step(tmp_path):
+    class FailOnce(Database):
+        fail = 1
+
+        def set_timestamps(self, table, changes):
+            if self.fail:
+                self.fail -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return super().set_timestamps(table, changes)
+
+    db = FailOnce(tmp_path / "w.db")
+    clock = SteppedClock()
+    lg = make(db, clock, synced=lambda: False)
+    lg.start()
+    lg.rain_sensor.simulate_tip()
+    clock.offset = timedelta(0)
+    lg.step()
+    assert all_rain(db) == [WAY_BACK]
+    clock.sleep(30)
+    lg.step()
+    assert all_rain(db) == [T0]

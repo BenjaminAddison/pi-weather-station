@@ -147,3 +147,27 @@ def test_reboot_and_shutdown(claimed, fake):
 def test_unknown_route_is_json(client):
     r = client.get("/v1/nope")
     assert r.status_code == 404 and r.json()["error"] == "not_found"
+
+
+def test_sensors_live_rain_today_across_dst(claimed, monkeypatch):
+    """The agent's "today" must match the dashboard's on DST-change days: midnight's own
+    offset, not the current one (Dec 2026 bug hunt)."""
+    import weatherpi.agent.system as system_mod
+
+    if not hasattr(time, "tzset"):
+        return
+    client, h, _ = claimed
+    noon = datetime(2026, 10, 25, 11, 0, tzinfo=UTC)  # EU change day: midnight is CEST (+2)
+    db = _db()
+    db.insert_rain(datetime(2026, 10, 24, 22, 30, tzinfo=UTC))  # 00:30 local on the 25th
+    db.insert_rain(datetime(2026, 10, 24, 21, 30, tzinfo=UTC))  # 23:30 local on the 24th
+    db.close()
+    monkeypatch.setattr(system_mod, "utc_now", lambda: noon)
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    time.tzset()
+    try:
+        live = client.get("/v1/sensors/live", headers=h).json()
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
+    assert live["rain"]["tips_today"] == 1

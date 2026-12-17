@@ -10,7 +10,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import yaml
@@ -18,6 +18,7 @@ import yaml
 from weatherpi import config, hw, paths
 from weatherpi.agent.errors import ApiError, iso, utc_now
 from weatherpi.agent.oscmd import Runner
+from weatherpi.clock import local_midnight_utc
 
 log = logging.getLogger("weatherpi.agent")
 
@@ -218,8 +219,8 @@ class SystemManager:
         }
         mm_per_tip = float(self.cfg["rain"]["mm_per_tip"])
         stale_threshold = int(self.cfg["web"]["stale_threshold"])
-        local_midnight = now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-        today_start = local_midnight.astimezone(UTC)
+        # Same "today" as the dashboard (right on DST-change days, re-reads the timezone).
+        today_start = local_midnight_utc(now)
         tips, last_tip, heartbeat = read_station(today_start, now)
         stale = int((now - heartbeat).total_seconds()) if heartbeat else None
         return {

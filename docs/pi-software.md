@@ -38,9 +38,10 @@ User **`main`** (uid 1000) is the owner's login: sudo, password locked until the
 pi/weatherpi/
 ├── __init__.py          __version__
 ├── config.py            load_config(), get_value(), CLI "python3 -m weatherpi.config <key>"
-├── db.py                Database (WAL, synchronous=NORMAL, busy_timeout); tables below
+├── clock.py             is the clock synchronized yet (adjtimex), local_midnight_utc() for the agent's "today"
+├── db.py                Database (WAL, synchronous=FULL so a power cut keeps every committed row, busy_timeout); tables below
 ├── hw.py                sensor/LED adapters; is_valid_temp() (85 / -127 °C are not readings, D30)
-├── logger.py            sensor loop (ported from v1 logger/weatherpi_logger.py)
+├── logger.py            sensor loop (ported from v1 logger/weatherpi_logger.py); retries failed rain inserts; rewrites rows logged before the clock was synchronized or set
 ├── web/                 FastAPI dashboard (ported from v1 web/app.py + templates); today's and
 │                        per-day min/max, daily-summary CSV (D30), clock notice (D31)
 └── agent/               FastAPI agent implementing docs/pi-agent-api.md

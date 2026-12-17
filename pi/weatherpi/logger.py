@@ -51,10 +51,17 @@ MAX_UNSYNCED_ROWS = 20000
 class ClockCorrector:
     """Fixes the timestamps of rows written while the system clock wasn't synchronized.
 
-    For every such row it remembers the monotonic time it was written. Once the clock is
-    synchronized, the true time of the row is ``now - (monotonic_now - monotonic_then)``; rows
-    that are more than ``threshold`` seconds off are rewritten. Only rows written by this
+    For every such row it remembers the monotonic time it was written. When the clock gets
+    a better time, the true time of the row is ``now - (monotonic_now - monotonic_then)``;
+    rows that are more than ``threshold`` seconds off are rewritten. Only rows written by this
     process are touched, so nothing older is ever moved.
+
+    "A better time" is either NTP synchronizing the clock, or the clock being *stepped* while
+    still unsynchronized: on a station with no network that is the Companion app setting the
+    phone's time (``POST /v1/system/time``), or timesyncd restoring its saved time at boot.
+    The Pi has no RTC, so after a power cut the clock restarts at the last saved time, behind
+    by the length of the outage; without this, every row until someone connected kept that
+    wrong date. After a step the rows stay tracked, so a later NTP sync can still fix them.
     """
 
     def __init__(self, db: Database, synchronized: Callable[[], bool | None],
@@ -68,6 +75,10 @@ class ClockCorrector:
         self._rows: list[tuple[str, int, float, datetime]] = []
         self._lock = threading.Lock()
         self._warned = False
+        # Range of (wall - monotonic) over the tracked rows: the clock was stepped since one
+        # of them was written exactly when the current offset falls outside it.
+        self._lo: datetime | None = None
+        self._hi: datetime | None = None
 
     def is_synced(self) -> bool:
         try:
@@ -84,6 +95,9 @@ class ClockCorrector:
                     self._warned = True
                 return
             self._rows.append((table, rowid, mono, recorded))
+            offset = recorded - timedelta(seconds=mono)
+            self._lo = offset if self._lo is None else min(self._lo, offset)
+            self._hi = offset if self._hi is None else max(self._hi, offset)
 
     @property
     def pending(self) -> int:
@@ -91,34 +105,46 @@ class ClockCorrector:
             return len(self._rows)
 
     def check(self) -> None:
-        """Called on every poll: once the clock is synchronized, correct what was remembered."""
-        with self._lock:
-            if not self._rows:
-                return
-        if not self.is_synced():
-            return
+        """Called on every poll: correct what was remembered once the clock is synchronized
+        or has been stepped."""
         wall_now, mono_now = self._wall(), self._monotonic()
+        offset = wall_now - timedelta(seconds=mono_now)
+        with self._lock:
+            if not self._rows or self._lo is None or self._hi is None:
+                return
+            stepped = (offset - self._lo > self.threshold
+                       or self._hi - offset > self.threshold)
+        synced = self.is_synced()
+        if not synced and not stepped:
+            return
         with self._lock:
             rows, self._rows = self._rows, []
         by_table: dict[str, list[tuple[int, datetime]]] = {}
         shifts = []
+        keep = []
         for table, rowid, mono, recorded in rows:
             true = wall_now - timedelta(seconds=mono_now - mono)
             if abs(true - recorded) > self.threshold:
                 by_table.setdefault(table, []).append((rowid, true))
                 shifts.append((true - recorded).total_seconds())
+            if not synced:  # still not NTP time: keep tracking in case NTP corrects it again
+                keep.append((table, rowid, mono, true))
         try:
             for table, changes in by_table.items():
                 self.db.set_timestamps(table, changes)
         except Exception:
-            log.exception("Correcting timestamps after the clock sync failed; will retry")
+            log.exception("Correcting timestamps after the clock changed failed; will retry")
             with self._lock:
                 self._rows = rows + self._rows
             return
+        with self._lock:
+            self._rows = keep + self._rows  # (+ rows other threads added meanwhile)
+            offsets = [rec - timedelta(seconds=m) for _, _, m, rec in self._rows]
+            self._lo, self._hi = (min(offsets), max(offsets)) if offsets else (None, None)
         if shifts:
             log.warning(
-                "Clock synchronized: corrected %d row(s) written before it (shift %+.0f s to "
-                "%+.0f s)", len(shifts), min(shifts), max(shifts))
+                "Clock %s: corrected %d row(s) written before it (shift %+.0f s to %+.0f s)",
+                "synchronized" if synced else "was set", len(shifts), min(shifts), max(shifts))
 
 
 class Logger:

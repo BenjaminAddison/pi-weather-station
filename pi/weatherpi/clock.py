@@ -3,7 +3,10 @@
 At boot the clock starts from the image's or timesyncd's last saved time, which can be hours
 or months behind, and only jumps to the real time once NTP answers (WiFi may be down for a
 long while, e.g. in the storm that knocked the power out). Rows written before that carry
-wrong timestamps; the logger corrects them once the clock is synchronized (logger.py).
+wrong timestamps; the logger corrects them once the clock is synchronized or set (logger.py).
+
+``local_midnight_utc()`` (start of "today") is shared by the dashboard and the agent, so the
+two always agree on "rain today".
 
 ``synchronized()`` asks the kernel the same way ``timedatectl``'s "System clock
 synchronized" does: adjtimex() returns TIME_ERROR while STA_UNSYNC is set. timesyncd clears it
@@ -13,6 +16,8 @@ when it syncs, and ``settimeofday`` (``date -s``, the Companion's /system/time) 
 import ctypes
 import ctypes.util
 import os
+import time as _time
+from datetime import UTC, datetime, time, tzinfo
 
 from weatherpi import paths
 
@@ -45,3 +50,22 @@ def synchronized() -> bool | None:
     if os.path.exists(TIMESYNC_FLAG):
         return True
     return False if state == TIME_ERROR else None
+
+
+def local_midnight_utc(now: datetime, tz: tzinfo | None = None) -> datetime:
+    """Start of "today" in ``tz`` (default: the system's local timezone), as an aware UTC time.
+
+    The midnight offset is resolved for midnight itself, not copied from ``now``, so the
+    boundary is right on DST-change days too.
+    """
+    if tz is None:
+        # The claim (and later admin changes) set the timezone while this service runs;
+        # tzset() makes the C library re-read /etc/localtime. Not available on Windows.
+        if hasattr(_time, "tzset"):
+            _time.tzset()
+        local_date = now.astimezone().date()
+        # A naive datetime's .astimezone() asks the OS what the local offset was at that time.
+        midnight = datetime.combine(local_date, time())
+        return midnight.astimezone(UTC)
+    local_date = now.astimezone(tz).date()
+    return datetime.combine(local_date, time(), tzinfo=tz).astimezone(UTC)
