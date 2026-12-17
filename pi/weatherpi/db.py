@@ -84,17 +84,32 @@ class Database:
             conn.executescript(SCHEMA)
             conn.commit()
 
-    def insert_temperature(self, timestamp: datetime, temp_c: float) -> None:
+    def insert_temperature(self, timestamp: datetime, temp_c: float) -> int:
         with self._get_conn() as conn:
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO temperature_readings (timestamp, temp_c) VALUES (?, ?)",
                 (timestamp.isoformat(), temp_c),
             )
             conn.commit()
+            return int(cur.lastrowid or 0)
 
-    def insert_rain(self, timestamp: datetime) -> None:
+    def insert_rain(self, timestamp: datetime) -> int:
         with self._get_conn() as conn:
-            conn.execute("INSERT INTO rain_events (timestamp) VALUES (?)", (timestamp.isoformat(),))
+            cur = conn.execute(
+                "INSERT INTO rain_events (timestamp) VALUES (?)", (timestamp.isoformat(),)
+            )
+            conn.commit()
+            return int(cur.lastrowid or 0)
+
+    def set_timestamps(self, table: str, changes: list[tuple[int, datetime]]) -> None:
+        """Rewrite the timestamps of rows (used to correct rows logged before the clock synced)."""
+        if table not in TABLES:
+            raise ValueError(f"unknown table {table!r}")
+        with self._get_conn() as conn:
+            conn.executemany(
+                f"UPDATE {table} SET timestamp = ? WHERE id = ?",  # table is checked against TABLES
+                [(ts.isoformat(), rowid) for rowid, ts in changes],
+            )
             conn.commit()
 
     def update_heartbeat(self, timestamp: datetime) -> None:

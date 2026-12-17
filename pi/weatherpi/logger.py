@@ -12,7 +12,12 @@ Ported from v1 ``logger/weatherpi_logger.py``. Run with ``python3 -m weatherpi.l
 * SIGTERM / SIGINT stop the loop cleanly.
 
 Intervals are measured on a monotonic clock, so the wall-clock jump when the Pi (no RTC)
-syncs NTP after boot can't stall or burst the writes. Stored timestamps use the wall clock.
+syncs NTP after boot can't stall or burst the writes. Stored timestamps use the wall clock;
+rows written before the clock was synchronized are corrected once it is (see
+:class:`ClockCorrector`).
+
+A rain tip whose insert fails (database locked or briefly unwritable) is kept in memory and
+retried on every poll instead of being dropped.
 """
 
 import logging
@@ -20,10 +25,12 @@ import signal
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from weatherpi import clock as sysclock
 from weatherpi import hw
 from weatherpi.config import load_config
 from weatherpi.db import Database
@@ -33,6 +40,85 @@ log = logging.getLogger("weatherpi.logger")
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+#: rain tips kept in memory while the database refuses writes (about 280 mm of rain)
+MAX_PENDING_TIPS = 1000
+#: rows written before the clock synced that are remembered for correction
+MAX_UNSYNCED_ROWS = 20000
+
+
+class ClockCorrector:
+    """Fixes the timestamps of rows written while the system clock wasn't synchronized.
+
+    For every such row it remembers the monotonic time it was written. Once the clock is
+    synchronized, the true time of the row is ``now - (monotonic_now - monotonic_then)``; rows
+    that are more than ``threshold`` seconds off are rewritten. Only rows written by this
+    process are touched, so nothing older is ever moved.
+    """
+
+    def __init__(self, db: Database, synchronized: Callable[[], bool | None],
+                 wall: Callable[[], datetime], monotonic: Callable[[], float],
+                 threshold: float = 2.0):
+        self.db = db
+        self._synchronized = synchronized
+        self._wall = wall
+        self._monotonic = monotonic
+        self.threshold = timedelta(seconds=threshold)
+        self._rows: list[tuple[str, int, float, datetime]] = []
+        self._lock = threading.Lock()
+        self._warned = False
+
+    def is_synced(self) -> bool:
+        try:
+            return self._synchronized() is not False  # unknown counts as synced (no change)
+        except Exception:
+            log.exception("Checking the clock failed")
+            return True
+
+    def remember(self, table: str, rowid: int, mono: float, recorded: datetime) -> None:
+        with self._lock:
+            if len(self._rows) >= MAX_UNSYNCED_ROWS:
+                if not self._warned:
+                    log.warning("Clock still not synchronized; no longer tracking new rows")
+                    self._warned = True
+                return
+            self._rows.append((table, rowid, mono, recorded))
+
+    @property
+    def pending(self) -> int:
+        with self._lock:
+            return len(self._rows)
+
+    def check(self) -> None:
+        """Called on every poll: once the clock is synchronized, correct what was remembered."""
+        with self._lock:
+            if not self._rows:
+                return
+        if not self.is_synced():
+            return
+        wall_now, mono_now = self._wall(), self._monotonic()
+        with self._lock:
+            rows, self._rows = self._rows, []
+        by_table: dict[str, list[tuple[int, datetime]]] = {}
+        shifts = []
+        for table, rowid, mono, recorded in rows:
+            true = wall_now - timedelta(seconds=mono_now - mono)
+            if abs(true - recorded) > self.threshold:
+                by_table.setdefault(table, []).append((rowid, true))
+                shifts.append((true - recorded).total_seconds())
+        try:
+            for table, changes in by_table.items():
+                self.db.set_timestamps(table, changes)
+        except Exception:
+            log.exception("Correcting timestamps after the clock sync failed; will retry")
+            with self._lock:
+                self._rows = rows + self._rows
+            return
+        if shifts:
+            log.warning(
+                "Clock synchronized: corrected %d row(s) written before it (shift %+.0f s to "
+                "%+.0f s)", len(shifts), min(shifts), max(shifts))
 
 
 class Logger:
@@ -53,6 +139,7 @@ class Logger:
         sleep: Callable[[float], Any] | None = None,
         read_temperature: Callable[[], float | None] = hw.read_temperature,
         rain_sensor_factory: Callable[..., Any] = hw.RainSensor,
+        clock_synchronized: Callable[[], bool | None] = sysclock.synchronized,
     ):
         self.db = db
         self.poll_interval = float(config["temp"]["poll_interval"])
@@ -75,6 +162,11 @@ class Logger:
         # "ok" | "missing" | "invalid"; None = not read yet. Only changes are logged.
         self._sensor_state: str | None = None
         self._started = False
+        self.clock_fix = ClockCorrector(db, clock_synchronized, clock, monotonic)
+        # (wall time, monotonic time, clock synced?) of tips not yet in the database
+        self._pending_rain: deque[tuple[datetime, float, bool]] = deque()
+        self._rain_lock = threading.Lock()
+        self._dropped_tips = 0
 
     # ---------- lifecycle ----------
 
@@ -109,6 +201,10 @@ class Logger:
             except Exception:
                 log.exception("Error closing rain sensor")
             self.rain_sensor = None
+        self._flush_pending_rain()
+        if self._pending_rain:
+            log.error("Stopping with %d rain tip(s) that could not be saved",
+                      len(self._pending_rain))
         self.db.close()
         self._started = False
         log.info("Logger stopped cleanly")
@@ -137,6 +233,8 @@ class Logger:
         """Read the sensor once, then write the average and the heartbeat if they're due."""
         if not self._started:
             raise RuntimeError("Logger.start() must be called before step()")
+        self._flush_pending_rain()
+        self.clock_fix.check()
         self._poll_temperature()
         now = self._monotonic()
         # Half a poll of slack: a poll landing at 299.998 s still counts as the 300 s one,
@@ -178,11 +276,15 @@ class Logger:
         if not self.temp_buffer:
             return
         avg = sum(self.temp_buffer) / len(self.temp_buffer)
+        synced = self.clock_fix.is_synced()
+        wall = self._clock()
         try:
-            self.db.insert_temperature(self._clock(), avg)
+            rowid = self.db.insert_temperature(wall, avg)
         except Exception:
             log.exception("Temperature insert failed (%d readings kept)", len(self.temp_buffer))
             return
+        if not synced:
+            self.clock_fix.remember("temperature_readings", rowid, now, wall)
         self.temp_buffer.clear()
 
     def _write_heartbeat(self, now: float) -> None:
@@ -195,10 +297,29 @@ class Logger:
     # ---------- rain (called from the gpiozero thread) ----------
 
     def on_rain_tip(self) -> None:
-        try:
-            self.db.insert_rain(self._clock())
-        except Exception:
-            log.exception("Rain insert failed")
+        tip = (self._clock(), self._monotonic(), self.clock_fix.is_synced())
+        with self._rain_lock:
+            if len(self._pending_rain) >= MAX_PENDING_TIPS:
+                self._pending_rain.popleft()
+                self._dropped_tips += 1
+                log.error("Rain backlog full: %d tip(s) lost so far", self._dropped_tips)
+            self._pending_rain.append(tip)
+        self._flush_pending_rain()
+
+    def _flush_pending_rain(self) -> None:
+        """Write queued tips in order; on failure keep them for the next try (each poll)."""
+        with self._rain_lock:
+            while self._pending_rain:
+                wall, mono, synced = self._pending_rain[0]
+                try:
+                    rowid = self.db.insert_rain(wall)
+                except Exception:
+                    log.exception("Rain insert failed; %d tip(s) kept to retry",
+                                  len(self._pending_rain))
+                    return
+                self._pending_rain.popleft()
+                if not synced:
+                    self.clock_fix.remember("rain_events", rowid, mono, wall)
 
 
 def main() -> None:
