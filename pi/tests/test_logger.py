@@ -177,8 +177,8 @@ def test_rain_sensor_gets_config_pin_and_bounce(db):
     seen = {}
 
     class Sensor:
-        def __init__(self, pin, on_tip, bounce_time):
-            seen.update(pin=pin, bounce=bounce_time)
+        def __init__(self, pin, on_tip, bounce_time, glitch_filter):
+            seen.update(pin=pin, bounce=bounce_time, glitch=glitch_filter)
             self.closed = False
 
         def close(self):
@@ -190,7 +190,7 @@ def test_rain_sensor_gets_config_pin_and_bounce(db):
     stop = threading.Event()
     stop.set()
     lg.run(stop)
-    assert seen == {"pin": 27, "bounce": 0.3, "closed": True}
+    assert seen == {"pin": 27, "bounce": 0.3, "glitch": 0.005, "closed": True}
 
 
 def test_run_loop_polls_until_stopped(db):

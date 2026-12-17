@@ -68,18 +68,87 @@ def read_temperature(retries: int = 3) -> float | None:
 
 
 # ---------- rain gauge (reed switch, pull-up) ----------
+#
+# How a tip looks on GPIO 17: the bucket's magnet sweeps past the reed switch, which closes for
+# roughly 50-150 ms (contact bounce settles in under a millisecond) and opens again.
+#
+# lgpio's debounce (what gpiozero's ``bounce_time`` sets with the lgpio pin factory, see
+# lgGpioSetDebounce / xDebWatEvt in lgpio's lgPthAlerts.c) is a *glitch filter*: an edge is
+# only reported once the level has stayed the same for the whole debounce time. With the old
+# ``bounce_time: 0.5`` every closure shorter than 500 ms was thrown away, i.e. tips were lost.
+# RPi.GPIO's ``bouncetime`` meant something else (ignore edges for N ms *after* one), which is
+# what the setting was written for.
+#
+# So now: lgpio gets a short glitch filter (``rain.glitch_filter``, default 5 ms: longer than
+# the contact bounce, far shorter than a closure), and ``rain.bounce_time`` keeps its RPi.GPIO
+# meaning, the minimum time between two counted tips, applied here to the edge timestamps.
+
+#: lgpio's filter must stay well below the shortest real closure (~50 ms)
+MAX_GLITCH_FILTER = 0.02
+
+
+class TipFilter:
+    """Accepts a closing edge as a tip unless it comes within ``min_interval`` seconds of the
+    last accepted one. Works on the edges' own timestamps, so a backlog in callback delivery
+    (e.g. a slow database write) can't merge two real tips into one."""
+
+    def __init__(self, min_interval: float, diff: Callable[[float, float], float] | None = None):
+        self.min_interval = max(0.0, float(min_interval))
+        self._diff = diff or (lambda later, earlier: later - earlier)
+        self._last: float | None = None
+
+    def accept(self, ticks: float) -> bool:
+        if self._last is not None and self._diff(ticks, self._last) < self.min_interval:
+            return False
+        self._last = ticks
+        return True
+
+
+def _tip_button_class(gpiozero_module):
+    class _TipButton(gpiozero_module.Button):
+        """A Button that remembers the timestamp of the edge being handled."""
+
+        edge_ticks: float | None = None
+
+        def _pin_changed(self, ticks, state):
+            self.edge_ticks = ticks
+            super()._pin_changed(ticks, state)
+
+    return _TipButton
+
 
 class RainSensor:
     """Calls on_tip() for every bucket tip. Fake mode: call .simulate_tip() yourself."""
 
-    def __init__(self, gpio_pin: int, on_tip: Callable[[], None], bounce_time: float = 0.5):
+    def __init__(
+        self,
+        gpio_pin: int,
+        on_tip: Callable[[], None],
+        bounce_time: float = 0.5,
+        glitch_filter: float = 0.005,
+        pin_factory=None,
+    ):
         self._on_tip = on_tip
         self._button = None
-        if not paths.FAKE:
+        self._filter: TipFilter | None = None
+        if not paths.FAKE or pin_factory is not None:
             import gpiozero  # apt: python3-gpiozero (+ python3-lgpio pin factory)
 
-            self._button = gpiozero.Button(gpio_pin, pull_up=True, bounce_time=bounce_time)
-            self._button.when_pressed = lambda: self._on_tip()
+            glitch = min(max(0.0, float(glitch_filter)), MAX_GLITCH_FILTER)
+            button_cls = _tip_button_class(gpiozero)
+            self._button = button_cls(
+                gpio_pin, pull_up=True, bounce_time=glitch or None, pin_factory=pin_factory
+            )
+            self._filter = TipFilter(bounce_time, self._button.pin_factory.ticks_diff)
+            self._button.when_pressed = self._pressed
+
+    def _pressed(self) -> None:
+        button = self._button
+        ticks = getattr(button, "edge_ticks", None)
+        if ticks is None:
+            ticks = button.pin_factory.ticks()
+        if self._filter is None or self._filter.accept(ticks):
+            self._on_tip()
 
     def simulate_tip(self) -> None:
         self._on_tip()

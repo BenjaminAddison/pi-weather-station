@@ -17,7 +17,7 @@ from weatherpi import paths
 DEFAULTS: dict = {
     "station": {"name": "WeatherPi", "location": "Garden"},
     "temp": {"gpio_pin": 9, "poll_interval": 30, "write_interval": 300},
-    "rain": {"gpio_pin": 17, "mm_per_tip": 0.3537, "bounce_time": 0.5},
+    "rain": {"gpio_pin": 17, "mm_per_tip": 0.3537, "bounce_time": 0.5, "glitch_filter": 0.005},
     "logger": {"heartbeat_interval": 300},
     "database": {"path": str(paths.DB_FILE)},
     "backup": {"backup_dir": str(paths.BACKUP_DIR), "retention_days": 7},

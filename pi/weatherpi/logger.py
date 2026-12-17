@@ -60,6 +60,7 @@ class Logger:
         self.heartbeat_interval = float(config["logger"]["heartbeat_interval"])
         self.rain_pin = int(config["rain"]["gpio_pin"])
         self.rain_bounce = float(config["rain"]["bounce_time"])
+        self.rain_glitch_filter = float(config["rain"].get("glitch_filter", 0.005))
 
         self._clock = clock
         self._monotonic = monotonic
@@ -80,15 +81,21 @@ class Logger:
     def start(self) -> None:
         """Attach the rain sensor and write the startup heartbeat."""
         log.info(
-            "Starting logger (rain pin=%s, poll=%ss, write=%ss, heartbeat=%ss, db=%s)",
+            "Starting logger (rain pin=%s, tip gap=%ss, glitch filter=%ss, poll=%ss, write=%ss, "
+            "heartbeat=%ss, db=%s)",
             self.rain_pin,
+            self.rain_bounce,
+            self.rain_glitch_filter,
             self.poll_interval,
             self.write_interval,
             self.heartbeat_interval,
             self.db.path,
         )
         self.rain_sensor = self._rain_sensor_factory(
-            self.rain_pin, self.on_rain_tip, bounce_time=self.rain_bounce
+            self.rain_pin,
+            self.on_rain_tip,
+            bounce_time=self.rain_bounce,
+            glitch_filter=self.rain_glitch_filter,
         )
         now = self._monotonic()
         self._last_write = now

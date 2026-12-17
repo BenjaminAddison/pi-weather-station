@@ -11,7 +11,9 @@ temp:
 rain:
   gpio_pin: 17           # tipping bucket reed switch, BCM 17 / physical 11, pull-up
   mm_per_tip: 0.3537
-  bounce_time: 0.5
+  bounce_time: 0.5       # seconds: the shortest gap between two counted tips (ignores chatter)
+  glitch_filter: 0.005   # seconds: lgpio's debounce, i.e. how long the switch must stay closed
+                         # to count. Keep it far below a closure (~50-150 ms); see hw.py
 
 logger:
   heartbeat_interval: 300

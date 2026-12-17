@@ -69,7 +69,7 @@ Timestamps are ISO 8601 text in **aware UTC** (`datetime.isoformat()`, e.g. `202
 ```yaml
 station: {name: "WeatherPi", location: "Garden"}
 temp:    {gpio_pin: 9, poll_interval: 30, write_interval: 300}   # settings.yaml can override (D26)
-rain:    {gpio_pin: 17, mm_per_tip: 0.3537, bounce_time: 0.5}
+rain:    {gpio_pin: 17, mm_per_tip: 0.3537, bounce_time: 0.5, glitch_filter: 0.005}  # see hw.py: bounce_time = min gap between tips, glitch_filter = lgpio debounce
 logger:  {heartbeat_interval: 300}
 database: {path: "/var/lib/weatherpi/db/weatherpi.db"}
 backup:  {backup_dir: "/var/backups/weatherpi", retention_days: 7}
