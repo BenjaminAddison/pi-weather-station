@@ -117,7 +117,8 @@ def _valid_db_bytes(root) -> bytes:
 
 
 @pytest.mark.parametrize("kind", ["garbage", "not_gzip_tar", "no_manifest", "bad_manifest",
-                                  "wrong_format", "bad_db", "wrong_tables"])
+                                  "wrong_format", "bad_db", "wrong_tables", "bad_schema_name",
+                                  "deep_manifest"])
 def test_restore_bad_backup(claimed, root, fake, kind):
     client, h, _ = claimed
     _seed(1, 1)
@@ -137,6 +138,23 @@ def test_restore_bad_backup(claimed, root, fake, kind):
                      "weatherpi.db": _valid_db_bytes(root)})
     elif kind == "bad_db":
         data = _tar({"manifest.json": good_manifest, "weatherpi.db": b"SQLite format 3\x00junk"})
+    elif kind == "deep_manifest":  # found by fuzzing: json.loads raised RecursionError (500)
+        data = _tar({"manifest.json": b"[" * 100_000 + b"]" * 100_000,
+                     "weatherpi.db": _valid_db_bytes(root)})
+    elif kind == "bad_schema_name":
+        # Found by fuzzing: a damaged schema whose name isn't UTF-8 made restore answer 500.
+        bad = root / "bad-schema.db"
+        conn = sqlite3.connect(bad)
+        conn.executescript(
+            "CREATE TABLE temperature_readings (id INTEGER PRIMARY KEY, timestamp TEXT, temp_c REAL);"
+            "CREATE TABLE rain_events (id INTEGER PRIMARY KEY, timestamp TEXT);"
+            "CREATE INDEX idx_r ON rain_events(timestamp);")
+        conn.execute("PRAGMA writable_schema=ON")
+        conn.execute("UPDATE sqlite_master SET name=CAST(X'69ff' AS TEXT), sql='CREATE INDEX' "
+                     "WHERE name='idx_r'")
+        conn.commit()
+        conn.close()
+        data = _tar({"manifest.json": good_manifest, "weatherpi.db": bad.read_bytes()})
     else:
         other = root / "other.db"
         conn = sqlite3.connect(other)

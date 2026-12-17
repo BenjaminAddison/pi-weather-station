@@ -230,7 +230,7 @@ def _unpack(data: bytes, work: Path) -> tuple[dict, Path]:
         raise _bad("The backup is missing manifest.json or weatherpi.db.")
     try:
         manifest = json.loads(found["manifest.json"])
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: absurdly nested JSON (fuzzing)
         raise _bad("The backup's manifest.json is unreadable.") from None
     if not isinstance(manifest, dict):
         raise _bad("The backup's manifest.json is not an object.")
@@ -255,7 +255,9 @@ def _validate_db(path: Path) -> dict:
             conn.execute("PRAGMA journal_mode=WAL")
         finally:
             conn.close()
-    except sqlite3.DatabaseError:
+    except (sqlite3.DatabaseError, UnicodeDecodeError):
+        # A damaged schema can make SQLite's own error message invalid UTF-8; Python then
+        # raises UnicodeDecodeError instead of DatabaseError (found by fuzzing restore).
         raise _bad("The backup doesn't contain a valid SQLite database.") from None
     Database(path).close()  # make sure the status table/indexes exist (schema is idempotent)
     return rows
