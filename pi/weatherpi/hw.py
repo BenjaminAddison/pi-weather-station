@@ -48,8 +48,40 @@ def temp_sensor_id() -> str | None:
     return os.path.basename(os.path.dirname(found[0])) if found else None
 
 
+#: the DS18B20's measuring range; anything outside is a bad read
+TEMP_MIN_C, TEMP_MAX_C = -55.0, 125.0
+#: scratchpad temperature after power-on, before any conversion (reads back as 85.000 C with a
+#: valid CRC, e.g. after a brown-out on a solar supply or a marginal parasite-power pull-up)
+POWER_ON_RESET_MILLI_C = 85000
+
+
+def parse_w1_slave(text: str) -> float | None:
+    """Degrees C from the kernel's w1_slave text, or None if the read can't be trusted.
+
+    Rejects: a CRC failure ("NO"); the 85.000 C power-on value; an all-zero scratchpad (the
+    data line held low: the CRC of nine zero bytes is zero, so the kernel says "YES" and
+    reports 0.000 C); and anything outside the sensor's range.
+    """
+    lines = text.splitlines()
+    if len(lines) < 2 or not lines[0].strip().endswith("YES") or "t=" not in lines[1]:
+        return None
+    raw = lines[0].split(":", 1)[0].split()
+    if len(raw) == 9 and all(b == "00" for b in raw):
+        return None
+    try:
+        milli = int(lines[1].rsplit("t=", 1)[1].strip())
+    except ValueError:
+        return None
+    if milli == POWER_ON_RESET_MILLI_C:
+        return None
+    celsius = milli / 1000.0
+    if not TEMP_MIN_C <= celsius <= TEMP_MAX_C:
+        return None
+    return celsius
+
+
 def read_temperature(retries: int = 3) -> float | None:
-    """Return degrees C, or None if no sensor / bad CRC after retries."""
+    """Return degrees C, or None if no sensor / bad read after retries."""
     if paths.FAKE:
         return FAKE_TEMP.celsius if FAKE_TEMP.present else None
     found = sorted(glob.glob(W1_GLOB))
@@ -57,11 +89,11 @@ def read_temperature(retries: int = 3) -> float | None:
         return None
     for _ in range(retries):
         try:
-            with open(found[0], encoding="ascii") as f:
-                lines = f.read().splitlines()
-            if len(lines) >= 2 and lines[0].strip().endswith("YES") and "t=" in lines[1]:
-                return int(lines[1].split("t=")[1]) / 1000.0
-        except (OSError, ValueError):
+            with open(found[0], encoding="ascii", errors="replace") as f:
+                value = parse_w1_slave(f.read())
+            if value is not None:
+                return value
+        except OSError:
             pass
         time.sleep(0.2)
     return None
