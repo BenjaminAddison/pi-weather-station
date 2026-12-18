@@ -240,12 +240,34 @@ def test_apply_then_status_then_undo(tmp_path):
     st = su.card_status(root)
     assert (st.state, st.update_id, st.version, st.armed) == (
         "armed", "0123456789abcdef", "2.1.0", True)
-    # applying again: still armed, backup untouched
-    assert su.apply_package(pkg, root) == "already armed"
+    # applying again: armed again, backup still the true original
+    assert su.apply_package(pkg, root) == "armed"
     assert (root / "cmdline.txt.weatherpi-backup").read_bytes() == ORIGINAL
+    assert (root / "cmdline.txt").read_bytes() == cardupdate.armed_cmdline(ORIGINAL)
     assert su.undo(root) == "restored"
     assert (root / "cmdline.txt").read_bytes() == ORIGINAL
     assert su.card_status(root).state == "cancelled"
+
+
+def test_applying_again_never_leaves_an_armed_card_without_its_folder(tmp_path, monkeypatch):
+    """Card pulled out (here: the rename fails) after the old folder is gone: cmdline.txt
+    must not still point at start.sh, or the Pi reboots into a missing script forever."""
+    pkg = su.open_package(make_package(tmp_path), tmp_path / "work")
+    root = make_card(tmp_path)
+    assert su.apply_package(pkg, root) == "armed"
+    real_rename = Path.rename
+
+    def pulled_out(self, target):
+        if self.name == "weatherpi-update.new":
+            raise OSError("The device is not ready")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", pulled_out)
+    with pytest.raises(StationUpdateError) as e:
+        su.apply_package(pkg, root)
+    assert e.value.code == "copy_failed"
+    assert not (root / "weatherpi-update").exists()
+    assert (root / "cmdline.txt").read_bytes() == ORIGINAL
 
 
 def test_apply_refuses_a_bad_cmdline_without_touching_the_card(tmp_path):

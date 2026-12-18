@@ -427,7 +427,11 @@ def apply_package(pkg: UpdatePackage, root: Path, *, progress: ProgressFn = _noo
     """Copy the update onto the card, check the copy, then arm ``cmdline.txt``.
 
     Nothing on the card changes until the copy has been checked; ``cmdline.txt`` is changed
-    last. Returns ``"armed"`` or ``"already armed"``.
+    last. Returns ``"armed"``.
+
+    If the card is already armed (applying again), ``cmdline.txt`` is put back first: while
+    the old folder is being replaced, an armed card that's pulled out would boot into a
+    ``systemd.run=`` script that isn't there, fail, reboot, and do that forever.
     """
     files = [p for p in pkg.folder.rglob("*") if p.is_file()]
     need = sum(p.stat().st_size for p in files) + 1024 * 1024
@@ -453,6 +457,11 @@ def apply_package(pkg: UpdatePackage, root: Path, *, progress: ProgressFn = _noo
         if bad:
             raise StationUpdateError("copy_failed", f"on the card: {', '.join(bad[:5])}")
         old = root / UPDATE_DIR
+        if is_armed((root / "cmdline.txt").read_bytes()):
+            try:
+                cardupdate.undo(root, write_atomic)
+            except CmdlineError as exc:
+                raise StationUpdateError("bad_card", f"cmdline.txt: {exc}") from exc
         if old.exists():
             shutil.rmtree(old)
         new.rename(old)
