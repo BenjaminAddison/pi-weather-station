@@ -90,7 +90,7 @@ software* → **Update the WeatherPi from its SD card...**)
    the card out.
 8. Push the card back into the WeatherPi, the same way round as before, and plug its power back
    in.
-9. **Wait about 15 minutes and don't unplug it.** It installs the update by itself and restarts
+9. **Wait up to 20 minutes and don't unplug it.** It installs the update by itself and restarts
    once.
 10. The home screen then shows the WeatherPi online again, and **Software** on the Overview shows
     the new version. That's it.

@@ -159,7 +159,7 @@ AFTER_STEPS = (
     "<li>" + EJECT_STEPS + "</li>"
     "<li>Push the card back into the WeatherPi, the same way round as before, and plug its "
     "power back in.</li>"
-    "<li><b>Wait about 15 minutes and don't unplug it.</b> It installs the update by itself "
+    "<li><b>Wait up to 20 minutes and don't unplug it.</b> It installs the update by itself "
     "and restarts once; its green light blinks steadily meanwhile.</li>"
     "<li>Then the Overview shows the new software version. The WeatherPi also writes a short "
     "report on its card: to read it, come back here with the card and choose <i>Read the "
@@ -652,7 +652,7 @@ class StationUpdateDialog(QDialog):
             "</ol>"
             "If Windows says <i>You need to format the disk</i> for another drive, click "
             "<b>Cancel</b>. That's normal: Windows can't read the other parts of the card, "
-            "and they hold your readings. <b>Never format it.</b>"))
+            "and they hold your readings. <b>Never format it.</b>", rich=True))
         self.card_state = label("", "Intro")
         lay.addWidget(self.card_state)
         self.card_combo = QComboBox(self)
@@ -793,7 +793,7 @@ class StationUpdateDialog(QDialog):
         lay = self._page("done", "The update is on the card")
         self.done_text = label("", "Intro")
         lay.addWidget(self.done_text)
-        self.done_steps = label("")
+        self.done_steps = label("", rich=True)
         lay.addWidget(self.done_steps)
         row = QHBoxLayout()
         self.undo_button = QPushButton("Undo: put the card back as it was", self)
@@ -874,7 +874,7 @@ class StationUpdateDialog(QDialog):
             row.addWidget(b)
         row.addStretch(1)
         lay.addLayout(row)
-        self.report_hint = label("", "Muted")
+        self.report_hint = label("", "Muted", rich=True)
         lay.addWidget(self.report_hint)
 
     def show_report(self) -> None:

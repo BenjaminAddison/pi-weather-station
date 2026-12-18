@@ -37,6 +37,9 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
   pick the most recently claimed one instead of sorting by serial number.
 - `open_package` refuses update zips built with backslash entry names (matching the Linux station),
   and `apply_package` disarms `cmdline.txt` before replacing an already-armed update folder.
+- The SD card update's steps ("Put the WeatherPi's SD card in this computer", the steps after
+  writing the card, and the report hint) show as formatted lists instead of raw `<ol><li><b>`
+  markup, and the wait is given the same way everywhere: "up to 20 minutes".
 
 ### Fixed
 - The home screen kept refreshing every 30 s only until the window was minimised: after

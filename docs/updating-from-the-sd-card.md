@@ -28,7 +28,7 @@ flasher fallback: [owner/updating-your-weatherpi.md](owner/updating-your-weather
    `dtoverlay=w1-gpio,gpiopin=9`), copies `weatherpi-update/` to `weatherpi-update.new`, checks
    it on the card, renames it into place, then arms `cmdline.txt` with `host/cardupdate.py` (a
    verbatim copy of `pi/weatherpi/cardupdate.py`) and writes through `MoveFileEx`.
-5. Eject, card back, power on, wait about 15 minutes. *Read the update report from the SD card*
+5. Eject, card back, power on, wait up to 20 minutes. *Read the update report from the SD card*
    shows `weatherpi-update-log.txt` (works with the station offline), with *Prepare the update
    again* and *Undo*.
 6. **If the update fails or the station won't boot:** re-flash with the app's flasher
@@ -46,7 +46,7 @@ Its step 2 has the owner back up (app 0.3.0: Settings → Backups → *Back up n
    update, prepares `cmdline.txt`, and says "Done" in green, or explains in red that nothing was
    changed.
 3. Safely eject (File Explorer → This PC → right-click → Eject), put the card back, power on and
-   wait about 15 minutes. The ACT LED blinks steadily ("heartbeat") while the update runs.
+   wait up to 20 minutes. The ACT LED blinks steadily ("heartbeat") while the update runs.
 4. To send the report: card back into the PC, run the same `.bat` again. It sees the update has
    run and copies `weatherpi-update-log.txt` to the Desktop, so it can be emailed.
 

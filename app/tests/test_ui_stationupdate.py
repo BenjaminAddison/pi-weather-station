@@ -7,11 +7,14 @@ shutdown) is a fake station.
 
 from __future__ import annotations
 
+import re
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel
 
 from weatherpi_companion.agent_client import AgentError
 from weatherpi_companion.backups import BackupCheck
@@ -117,6 +120,18 @@ def make_dialog(qtbot, svc, station=None, mode="update", version="2.0.0", serial
     return dlg
 
 
+HTML_TAG = re.compile(r"</?(b|i|ol|ul|li|p|br|span|a)\b")
+
+
+def assert_html_labels_render(dlg) -> None:
+    """Labels showing HTML must be rich text, or the owner sees raw <ol><li><b> tags (found in
+    the 2026-12-18 real-path test: the card page and the done page showed the markup)."""
+    plain_html = [lab.text()[:60] for lab in dlg.findChildren(QLabel)
+                  if HTML_TAG.search(lab.text())
+                  and lab.textFormat() != Qt.TextFormat.RichText]
+    assert not plain_html, f"labels showing raw HTML: {plain_html}"
+
+
 def test_full_update(qtbot, world):
     svc, roots, card_dir = world
     station = FakeStation()
@@ -131,6 +146,7 @@ def test_full_update(qtbot, world):
     assert station.calls == ["backup", "shutdown", "wait"]
     assert "1234 temperature readings" in dlg.safe_state.text()
     assert dlg.current == "card" and "shut down" in dlg.card_intro.text()
+    assert_html_labels_render(dlg)
     assert not dlg.put_button.isEnabled()  # no card yet
     other = make_card(card_dir, "other", config="[all]\n")
     roots.append(other)
@@ -146,6 +162,7 @@ def test_full_update(qtbot, world):
     wait_idle()
     assert dlg.current == "done" and "Eject" in dlg.done_steps.text()
     assert "Set up again" in dlg.done_steps.text()  # the fallback: re-flash + restore
+    assert_html_labels_render(dlg)
     assert (card / "cmdline.txt").read_bytes() == cardupdate.armed_cmdline(ORIGINAL)
     assert (card / "cmdline.txt.weatherpi-backup").read_bytes() == ORIGINAL
     assert (other / "cmdline.txt").read_bytes() == ORIGINAL  # the other card: untouched
@@ -230,6 +247,7 @@ def test_report_mode_reads_saves_and_rearms(qtbot, world, tmp_path):
     assert dlg.current == "report"
     assert "didn't work" in dlg.report_headline.text()
     assert "FAILED (install step)" in dlg.report.toPlainText()
+    assert_html_labels_render(dlg)
     out = tmp_path / report_filename()
     dlg.ask_save_path = lambda name: str(out)
     dlg.save_button.click()

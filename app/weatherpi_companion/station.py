@@ -44,7 +44,7 @@ UPDATE_WAIT_S = 40 * 60.0
 UPDATE_POLL_S = 15.0
 UPDATING_MESSAGE = (
     "The WeatherPi is installing a software update and restarting. Leave it plugged in: "
-    "don't unplug it or take its card out. It's back in about 20 minutes.")
+    "don't unplug it or take its card out. It can take up to 20 minutes.")
 
 log = logging.getLogger(__name__)
 
