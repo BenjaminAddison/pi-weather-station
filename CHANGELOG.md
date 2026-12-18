@@ -4,7 +4,7 @@ The Pi software (`pi/`, version in `pi/weatherpi/__init__.py`) and the WeatherPi
 (`app/`, version in `app/weatherpi_companion/__init__.py`) have their own version numbers.
 Earlier history is in the git log and the decisions in [docs/architecture.md](docs/architecture.md).
 
-## WeatherPi Companion 0.3.0 (unreleased: awaiting the dry run on the test Pi)
+## WeatherPi Companion 0.3.0 (2026-12-18)
 
 Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-your-weatherpi.md).
 
@@ -46,7 +46,7 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
   restoring it, "Rain today" and the other values stayed frozen until **Refresh** was clicked.
   It now refreshes straight away when the window comes back and keeps going.
 
-## Pi software 2.1.0 (unreleased: awaiting the dry run on the test Pi)
+## Pi software 2.1.0 (2026-12-18, release pi-v2.1.0)
 
 ### Added
 - **Today's min, max and range** on the dashboard, e.g. `Min 11.4 °C at 05:40 · Max 27.9 °C at

@@ -1,4 +1,11 @@
-## Set up your WeatherPi
+## Already have a WeatherPi? Update it
+
+1. **Download `WeatherPi-Companion-Setup-{VERSION}.exe`** below (under *Assets*) and run it (if Windows warns, click **More info**, then **Run anyway**). It installs over the version you have: your WeatherPi stays connected, and your settings and backups are kept. **Don't flash a new SD card**: that would erase the readings on your WeatherPi.
+2. **Open WeatherPi Companion** and click **Update your station** on the home screen. It backs up your readings first, then installs the new WeatherPi software. This one last time it goes on the SD card, so you need a card reader; it takes about 30 minutes, mostly waiting. After that, updates install over the internet.
+
+Step by step, and what to do if something goes wrong: [Updating your WeatherPi](https://github.com/BenjaminAddison/pi-weather-station/blob/main/docs/owner/updating-your-weatherpi.md).
+
+## New WeatherPi? Set it up
 
 You need: a Windows PC, the WeatherPi, a micro-USB **data** cable, an SD card (8 GB or more) and a card reader, and your WiFi password.
 
