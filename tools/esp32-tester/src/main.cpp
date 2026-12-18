@@ -252,6 +252,8 @@ static uint32_t nextTipMs = 0, pulseEndMs = 0;
 static bool pulsing = false;
 static uint32_t autoIntervalMs = 0;  // 0 = off
 static uint32_t tipsTotal = 0;
+static uint32_t pulseMs = 150;  // how long the reed switch stays closed per tip ("width")
+static uint32_t gapMs = 1000;   // least time from one tip's start to the next ("gap")
 
 static void rainTick() {
   uint32_t now = millis();
@@ -263,12 +265,12 @@ static void rainTick() {
     tipsPending++;
     nextTipMs = now + autoIntervalMs;
   }
-  // tips are at least 1 s apart so each one clears the Pi's 0.5 s debounce
+  // tips start at least gapMs apart (1 s by default, well clear of the Pi's lockout)
   static uint32_t lastTip = 0;
-  if (!pulsing && tipsPending > 0 && (tipsTotal == 0 || now - lastTip >= 1000)) {
+  if (!pulsing && tipsPending > 0 && (tipsTotal == 0 || now - lastTip >= gapMs)) {
     rainLow();
     pulsing = true;
-    pulseEndMs = now + 150;
+    pulseEndMs = now + pulseMs;
     tipsPending--;
     tipsTotal++;
     lastTip = now;
@@ -280,8 +282,10 @@ static void rainTick() {
 static void help() {
   Serial.println(
       "commands:\n"
-      "  tip [n]        n bucket tips, 1 s apart (default 1)\n"
+      "  tip [n]        n bucket tips, <gap> ms apart (default 1)\n"
       "  rain <mm/h>    steady rain at that rate, 0 = stop\n"
+      "  width <ms>     how long each tip holds the switch closed (default 150)\n"
+      "  gap <ms>       least time between tip starts (default 1000)\n"
       "  temp <C>       fixed temperature (85 = DS18B20 power-on value)\n"
       "  temp auto      slow 12-24 C wave (default)\n"
       "  temp off|on    unplug / replug the sensor\n"
@@ -294,8 +298,8 @@ static void status() {
   Serial.printf("1-wire: resets=%u searches=%u converts=%u reads=%u  rom=%02X%02X%02X%02X%02X%02X%02X%02X\n",
                 (unsigned)nReset, (unsigned)nSearch, (unsigned)nConvert, (unsigned)nRead, ROM[0],
                 ROM[1], ROM[2], ROM[3], ROM[4], ROM[5], ROM[6], ROM[7]);
-  Serial.printf("rain: %u tips (%.2f mm), auto every %u ms\n", tipsTotal, tipsTotal * MM_PER_TIP,
-                autoIntervalMs);
+  Serial.printf("rain: %u tips (%.2f mm), auto every %u ms, width %u ms, gap %u ms\n", tipsTotal,
+                tipsTotal * MM_PER_TIP, autoIntervalMs, pulseMs, gapMs);
 }
 
 static void handleLine(String s) {
@@ -315,6 +319,15 @@ static void handleLine(String s) {
       nextTipMs = millis();
     }
     Serial.printf("rain interval: %u ms\n", autoIntervalMs);
+  } else if (s.startsWith("width")) {
+    long ms = s.substring(5).toInt();
+    pulseMs = (uint32_t)constrain(ms, 1L, 5000L);
+    if (gapMs < pulseMs + 20) gapMs = pulseMs + 20;  // the switch must open between tips
+    Serial.printf("tip width: %u ms (gap %u ms)\n", pulseMs, gapMs);
+  } else if (s.startsWith("gap")) {
+    long ms = s.substring(3).toInt();
+    gapMs = (uint32_t)constrain(ms, (long)pulseMs + 20, 60000L);
+    Serial.printf("tip gap: %u ms\n", gapMs);
   } else if (s == "temp auto") autoTemp = true;
   else if (s == "temp off") present = false;
   else if (s == "temp on") present = true;
