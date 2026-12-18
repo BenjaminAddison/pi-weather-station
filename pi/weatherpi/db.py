@@ -13,7 +13,7 @@ fsync per commit costs nothing measurable and very little SD wear.
 
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -223,6 +223,31 @@ class Database:
                 (start.isoformat(), end.isoformat(), start.isoformat(), end.isoformat()),
             )
             return cursor.fetchall()
+
+    def iter_export_range(
+        self, start: datetime, end: datetime, batch: int = 2000
+    ) -> Iterator[list[tuple]]:
+        """Like :meth:`get_export_range`, but yields the rows in batches.
+
+        Uses its own connection (closed when the generator finishes or is closed), so a
+        streaming response can be consumed from any thread without holding every row
+        in memory at once.
+        """
+        conn = self._connect()
+        try:
+            cursor = conn.execute(
+                "SELECT timestamp, temp_c, NULL FROM temperature_readings "
+                "WHERE timestamp >= ? AND timestamp <= ? "
+                "UNION ALL "
+                "SELECT timestamp, NULL, 1 FROM rain_events "
+                "WHERE timestamp >= ? AND timestamp <= ? "
+                "ORDER BY timestamp",
+                (start.isoformat(), end.isoformat(), start.isoformat(), end.isoformat()),
+            )
+            while rows := cursor.fetchmany(batch):
+                yield rows
+        finally:
+            conn.close()
 
     def row_counts(self) -> dict[str, int]:
         with self._get_conn() as conn:

@@ -20,14 +20,15 @@ Build an app with :func:`create_app`. ``weatherpi.web.app:app`` also works (for
 
 import csv
 import io
+import json
 import time as _time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -133,8 +134,20 @@ def _clock_synced_default() -> bool:
     return paths.TIMESYNC_SYNCED_FILE.exists()
 
 
+def _json_bytes(obj: Any) -> bytes:
+    """JSON exactly as FastAPI's JSONResponse encodes it."""
+    return json.dumps(
+        obj, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")
+    ).encode("utf-8")
+
+
 class TTLCache:
-    """The v1 in-memory cache: a handful of fixed keys, each kept for ``ttl`` seconds."""
+    """The v1 in-memory cache: a handful of fixed keys, each kept for ``ttl`` seconds.
+
+    An entry whose expiry is more than ``ttl`` ahead of the clock means the clock was set
+    back (NTP correcting a clock that ran ahead, or a time set from the Companion app); it
+    is dropped, so a backwards step can't keep an old value on the dashboard for hours.
+    """
 
     def __init__(self, ttl: float, clock: Callable[[], datetime] = _utc_now):
         self.ttl = timedelta(seconds=ttl)
@@ -146,7 +159,8 @@ class TTLCache:
         if entry is None:
             return None
         expiry, value = entry
-        if self._clock() < expiry:
+        now = self._clock()
+        if now < expiry <= now + self.ttl:
             return value
         self._entries.pop(key, None)
         return None
@@ -155,7 +169,9 @@ class TTLCache:
         if self.ttl > timedelta(0):
             now = self._clock()
             # Some keys carry the date; drop expired ones so they don't pile up day by day.
-            for old in [k for k, (expiry, _) in self._entries.items() if expiry <= now]:
+            stale = [k for k, (expiry, _) in self._entries.items()
+                     if not now < expiry <= now + self.ttl]
+            for old in stale:
                 del self._entries[old]
             self._entries[key] = (now + self.ttl, value)
 
@@ -198,8 +214,11 @@ def create_app(
     app.state.config = config
     app.state.cache = cache
 
+    # The handlers that touch the database are plain ``def``: FastAPI runs them in its
+    # threadpool, so a slow query (a year of history on a Pi Zero) doesn't stall every other
+    # request. ``async def`` handlers would run the blocking sqlite calls on the event loop.
     @app.get("/health")
-    async def health() -> dict:
+    def health() -> dict:
         heartbeat = db.get_heartbeat()
         now = clock()
         stale_seconds = None
@@ -270,10 +289,13 @@ def create_app(
     # ---------- endpoints ----------
 
     @app.get("/api/current")
-    async def current() -> dict:
+    def current() -> dict:
         now = clock()
         today = today_stats(now)
-        cached = cache.get("current")
+        # Per date: a value cached before local midnight would show yesterday's rain as today's
+        # for up to cache_ttl.
+        key = f"current:{today['date']}"
+        cached = cache.get(key)
         if cached is not None:
             return {**cached, "today": today}
         today_start = datetime.fromisoformat(today["start"])
@@ -288,11 +310,11 @@ def create_app(
             "updated": now.isoformat(),
             "clock_synced": bool(clock_synced()),
         }
-        cache.set("current", payload)
+        cache.set(key, payload)
         return {**payload, "today": today}
 
     @app.get("/api/history")
-    async def history(range: str = "24h") -> dict:
+    def history(range: str = "24h") -> Response:
         if range not in HISTORY_RANGES and range != "all":
             range = "24h"
         now = clock()
@@ -308,23 +330,26 @@ def create_app(
                 firsts = [datetime.fromisoformat(temps[0]["timestamp"])] if temps else []
                 firsts += rains[:1]
                 start = min((_as_utc(t) for t in firsts), default=now)
-            cached = {
+            head = {
                 "temps": temps,
                 "rains": [r.isoformat() for r in rains],
                 "range": range,
                 "start": start.isoformat(),
                 "end": now.isoformat(),
-                "past_days": past_days(start, today),
             }
+            # Encoded once and cached as bytes (the same JSON FastAPI would send): encoding a
+            # year of readings took ~1 s and ~45 MB on every request on a fast PC, many times
+            # that on a Pi Zero. The object is left open so today's entry can follow it.
+            cached = (_json_bytes(head)[:-1], past_days(start, today))
             cache.set(key, cached)
+        head_bytes, days = cached
         # Today's entry is added fresh, so the chart's today step matches the Today row.
-        payload = {k: v for k, v in cached.items() if k != "past_days"}
-        payload["days"] = with_today(cached["past_days"], today)
-        payload["mm_per_tip"] = mm_per_tip
-        return payload
+        tail = {"days": with_today(days, today), "mm_per_tip": mm_per_tip}
+        body = head_bytes + b"," + _json_bytes(tail)[1:]
+        return Response(content=body, media_type="application/json")
 
     @app.get("/api/daily.csv")
-    async def daily_csv(range: str = "all") -> Response:
+    def daily_csv(range: str = "all") -> Response:
         """One row per local day: date, min_c, max_c, range_c (D30). Today is so far."""
         now = clock()
         today = today_stats(now)
@@ -348,7 +373,7 @@ def create_app(
         )
 
     @app.get("/api/export.csv")
-    async def export_csv(range: str = "all") -> Response:
+    def export_csv(range: str = "all") -> Response:
         now = clock()
         if range in HISTORY_RANGES:
             start = now - HISTORY_RANGES[range]
@@ -357,21 +382,30 @@ def create_app(
 
         if tz is None:
             _reload_system_tz()  # the claim may have set the timezone while this runs
-        buf = io.StringIO()
-        writer = csv.writer(buf)
-        # D34: local time first (Excel-friendly), the stored UTC value last; B and C unchanged
-        writer.writerow(["time", "temp_c", "rain_tip", "timestamp_utc"])
-        for ts, temp_c, rain_tip in db.get_export_range(start, now):
-            writer.writerow([
-                export_local_time(ts, tz),
-                "" if temp_c is None else temp_c,
-                "" if rain_tip is None else rain_tip,
-                ts,
-            ])
+
+        def rows() -> Iterator[str]:
+            # Streamed in batches: the whole history never sits in memory as one string.
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            # D34: local time first (Excel-friendly), the stored UTC value last; B and C
+            # unchanged
+            writer.writerow(["time", "temp_c", "rain_tip", "timestamp_utc"])
+            for batch in db.iter_export_range(start, now):
+                for ts, temp_c, rain_tip in batch:
+                    writer.writerow([
+                        export_local_time(ts, tz),
+                        "" if temp_c is None else temp_c,
+                        "" if rain_tip is None else rain_tip,
+                        ts,
+                    ])
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate()
+            yield buf.getvalue()
 
         filename = f"weatherpi_{range}_{now:%Y%m%d-%H%M%S}.csv"
-        return Response(
-            content=buf.getvalue(),
+        return StreamingResponse(
+            rows(),
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
