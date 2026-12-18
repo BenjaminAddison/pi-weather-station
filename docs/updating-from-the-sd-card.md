@@ -142,6 +142,19 @@ reads a half-written backup.
 - **No services in the update boot.** `systemd.unit=kernel-command-line.target` boots only far
   enough for the mounts (`/boot/firmware`, `/data` and its bind mounts via `local-fs.target`), so
   the logger isn't writing to the database while it is backed up and checked.
+- **Zip entry slashes.** Windows PowerShell 5.1's `ZipFile::CreateFromDirectory` (.NET Framework)
+  writes zip entry names with backslashes (`WeatherPi update 2.1.0\files\…`). On Windows, Python's
+  `zipfile` turns `\` into `/` when reading, so `open_package` and the PC tests passed, whereas on
+  Linux `\` stays a literal character in the entry name and the Pi's `read_zip` refused every
+  package (`found 0` `weatherpi-update` folders). `make-update.ps1` writes entries with `/`
+  explicitly via `ZipArchive` (and resolves `-OutDir` before slicing relative paths), and both
+  `open_package` and the package test reject any raw entry name (`orig_filename`) containing `\`.
+- **No D-Bus in the update boot.** `kernel-command-line.target` doesn't start `dbus` or
+  `systemd-timedated`, so `timedatectl` fails there. And on Debian Trixie `timedatectl set-timezone`
+  updates the `/etc/localtime` symlink without touching `/etc/timezone` (which keeps Raspberry Pi
+  OS's stock `Europe/London`). `update.sh` therefore reads the `/etc/localtime` symlink target
+  (`*/zoneinfo/<zone>`) before falling back to `/etc/timezone`, so a station claimed as `UTC` is
+  still recognised and updated to `Africa/Johannesburg`.
 
 ### `update.sh` (runs as root in the update boot)
 
@@ -244,7 +257,8 @@ powershell -ExecutionPolicy Bypass -File tools\boot-update\make-update.ps1
 #   -Unsigned                        don't sign (SD card only)
 ```
 
-It signs `manifest.env` (asking for the key's passphrase) and checks the signature against
+It signs `manifest.env` (through `ssh-agent` without prompting if the key is loaded with
+`ssh-add`, otherwise asking for the key's passphrase) and checks the signature against
 `pi/weatherpi/agent/update-signers`; without the key it warns and builds an **unsigned** package
 that only installs from the card. Release packages must be signed.
 

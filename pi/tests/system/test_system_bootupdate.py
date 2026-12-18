@@ -279,6 +279,27 @@ def test_utc_time_zone_is_changed_only_when_asked(bash, pi):
     assert not (pi.root / "etc/timezone").exists()
 
 
+def test_utc_time_zone_without_dbus_ignores_stale_etc_timezone(bash, pi):
+    # In kernel-command-line.target D-Bus isn't running, so timedatectl fails; and on Trixie
+    # timedatectl set-timezone updates /etc/localtime without touching /etc/timezone
+    # (left at stock Europe/London). update.sh must read the /etc/localtime symlink first.
+    stub(pi.bin, "timedatectl", 'echo "Failed to connect to system scope bus" >&2\nexit 1')
+    (pi.root / "etc").mkdir(exist_ok=True)
+    (pi.root / "etc/timezone").write_text("Europe/London\n")
+    run_bash(bash, "-c",
+             f'ln -sfn ../usr/share/zoneinfo/Etc/UTC "{(pi.root / "etc/localtime").as_posix()}"',
+             env={"MSYS": "winsymlinks:sys"})
+    make_bundle(pi)
+    result, log, _ = run_update(bash, pi)
+    assert result.returncode == 0, log
+    assert "time zone: Etc/UTC" in log
+    assert "changed to Africa/Johannesburg" in log
+    assert (pi.root / "etc/timezone").read_text() == "Africa/Johannesburg\n"
+    link = run_bash(bash, "-c", f'readlink "{(pi.root / "etc/localtime").as_posix()}"',
+                    env={"MSYS": "winsymlinks:sys"})
+    assert link.stdout.strip() == "/usr/share/zoneinfo/Africa/Johannesburg"
+
+
 def test_guard_restarts_a_hung_update(bash, pi):
     make_bundle(pi, install_sh="#!/bin/bash\nsleep 6\n")
     before = db_hash(pi)

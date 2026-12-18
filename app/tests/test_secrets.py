@@ -129,6 +129,18 @@ def test_profile_roundtrip_and_update(app_data):
     assert app_data.list_stations() == [SERIAL]
 
 
+def test_profiles_newest_claim_first(app_data):
+    # a replacement Pi has a new serial that may sort before the old one's: the newest claim
+    # must come first, or the app keeps showing the station it replaced
+    old, new, unclaimed = "10000000c0ffee01", "00000000c0ffee02", "00000000aaaaaaaa"
+    app_data.station(old).save_profile(
+        StationProfile(serial=old, claimed_at="2026-11-01T09:00:00Z", setup_complete=True))
+    app_data.station(new).save_profile(
+        StationProfile(serial=new, claimed_at="2026-12-01T09:00:00Z", setup_complete=True))
+    app_data.station(unclaimed).save_profile(StationProfile(serial=unclaimed))
+    assert [p.serial for p in app_data.list_profiles()] == [new, old, unclaimed]
+
+
 def test_corrupt_profile_is_none(app_data):
     store = app_data.station(SERIAL)
     store.dir.mkdir(parents=True)

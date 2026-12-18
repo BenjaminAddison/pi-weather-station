@@ -33,6 +33,10 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
 - The update check and the flasher pick releases **by tag**, the highest published `v*` (D33),
   instead of GitHub's "latest", which may be a `pi-v*` station update. Links to "the releases
   page" open the list, not `releases/latest`.
+- When more than one WeatherPi has been set up on the PC, the home screen and *Open the dashboard*
+  pick the most recently claimed one instead of sorting by serial number.
+- `open_package` refuses update zips built with backslash entry names (matching the Linux station),
+  and `apply_package` disarms `cmdline.txt` before replacing an already-armed update folder.
 
 ## Pi software 2.1.0 (unreleased: awaiting the dry run on the test Pi)
 
@@ -66,9 +70,25 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
   85 °C / −127 °C poll was averaged into them before 2.1.0.
 
 ### Changed
-- The logger drops DS18B20 error values (85.0 °C, −127.0 °C, missing) **before** averaging; it
-  used to average them in. The current reading, the chart and the daily figures leave stored
-  exact 85.0/−127.0 rows out. The raw CSV export still has every stored row.
+- **Rain gauge calibration and counting:** `rain.mm_per_tip` is now `0.3537` mm per tip (the
+  Misol tipping bucket's measured volume, updated on already-installed stations by 2.1.0), and
+  lgpio's hardware glitch filter (`5 ms`) is separated from the software reed-switch chatter
+  window (`bounce_time = 0.5 s`) so valid closures aren't discarded.
+- **Database durability and clock recovery:** SQLite uses `synchronous=FULL` so a power cut can't
+  lose a committed rain tip, failed rain inserts are retried, and timestamps recorded after a
+  power cut before the clock syncs are corrected once the clock jumps forward (via NTP or an
+  offline time set from Companion).
+- The logger drops DS18B20 error values (85.0 °C, −127.0 °C, all-zero scratchpad reads,
+  out-of-range values, missing) **before** averaging; it used to average them in. The current
+  reading, the chart and the daily figures leave stored exact 85.0/−127.0 rows out. The raw CSV
+  export still has every stored row.
+- **Dashboard responsiveness:** database queries run off the event loop in a 4-worker threadpool
+  (capped for the Pi Zero's 512 MB RAM), CSV exports stream row by row, and cached "today"
+  figures roll over cleanly at local midnight.
+- **Boot-update safety:** `update.sh` swaps `/opt/weatherpi/weatherpi.prev` back in if newly
+  installed code fails its import check, and reads `/etc/localtime`'s symlink target when
+  `timedatectl` has no D-Bus in `kernel-command-line.target` (ignoring Trixie's stale
+  `/etc/timezone`).
 - **The CSV download opens in Excel in local time** (D34): columns are now
   `time,temp_c,rain_tip,timestamp_utc`. `time` is the station's local time as
   `2026-12-14 13:08:01`, which Excel reads as a date; before, the first column was the stored
@@ -77,7 +97,8 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
 - timesyncd saves the clock every 60 s explicitly (`SaveIntervalSec=60`, D31).
 - No database schema change; all stored data is kept.
 - The agent's command runner passes input to commands as exact UTF-8 bytes (no newline
-  translation), so signed data reaches `ssh-keygen` unchanged.
+  translation), so signed data reaches `ssh-keygen` unchanged; damaged update zips and damaged
+  backup restores always return HTTP `400`, never `500`.
 
 ### Known limits
 - Rows stored before 2.1.0 with a sentinel averaged into them aren't exact 85/−127 values, so

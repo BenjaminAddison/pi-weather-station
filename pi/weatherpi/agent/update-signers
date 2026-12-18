@@ -3,3 +3,4 @@
 #   weatherpi-update namespaces="weatherpi-update" ssh-ed25519 AAAA... comment
 # With no key line here, the station refuses network updates (409 updates_not_enabled) and
 # can only be updated from its SD card. See docs/updating-from-the-sd-card.md "Signing".
+weatherpi-update namespaces="weatherpi-update" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE66r6SQ5bus7QPWvx6HAZodwsum2MLnTikrolUbgpkv weatherpi-update

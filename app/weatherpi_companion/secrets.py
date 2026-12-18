@@ -93,11 +93,16 @@ class AppData:
                       if p.is_dir() and _SERIAL_RE.match(p.name))
 
     def list_profiles(self) -> list[StationProfile]:
+        """Saved station profiles, the most recently claimed first (then by serial).
+
+        Callers take the first finished one as "the" station, so a replacement Pi (new serial)
+        must win over the one it replaced, whose folder is kept."""
         out = []
         for serial in self.list_stations():
             prof = self.station(serial).load_profile()
             if prof:
                 out.append(prof)
+        out.sort(key=lambda p: p.claimed_at or "", reverse=True)  # stable: serial order on ties
         return out
 
     def log_tail(self, max_lines: int = 60) -> str:

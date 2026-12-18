@@ -295,6 +295,11 @@ def open_package(zip_path: Path, work_dir: Path) -> UpdatePackage:
     root = dest.resolve()
     with zf:
         for info in zf.infolist():
+            if "\\" in info.orig_filename:
+                raise StationUpdateError(
+                    "bad_package",
+                    f"backslash in zip path {info.orig_filename!r} (built wrongly)",
+                )
             target = (dest / info.filename).resolve()
             if root not in target.parents and target != root:  # no "../" tricks
                 raise StationUpdateError("bad_package", f"unsafe path {info.filename!r}")

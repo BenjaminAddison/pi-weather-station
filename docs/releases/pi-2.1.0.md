@@ -26,12 +26,16 @@ commit (the build warns about uncommitted pi/ changes; its manifest records the 
 - **A notice when the clock may be off**: the WeatherPi has no clock battery, so after a power cut
   its clock can be behind until it gets back online. The dashboard now says so while that's the
   case.
-- **Fewer false readings**: the temperature sensor sometimes reports 85 °C or −127 °C when it
-  isn't really reading. Those values are now thrown away instead of being averaged into the
-  saved temperature, and they're left out of the chart and the daily figures.
+- **Fewer false readings**: the temperature sensor sometimes reports 85 °C or −127 °C (or an
+  all-zero read) when it isn't really reading. Those values are now thrown away instead of being
+  averaged into the saved temperature, and they're left out of the chart and the daily figures.
+- **More accurate rain totals and power-cut safety**: each tip of the rain bucket is now counted
+  at its measured **0.3537 mm** (and short reed-switch pulses are no longer dropped), every
+  recorded tip is flushed straight to storage so a sudden power cut can't lose it, and timestamps
+  recorded right after a power cut are adjusted once the clock gets the right time again.
 - **No more SD card for later updates**: once this update is in, the WeatherPi can install the
-  next ones over the internet, started from the WeatherPi Companion app (coming in an app
-  update). The SD card stays as a backup route.
+  next ones over the internet, started from **WeatherPi Companion 0.3.0** (the SD card stays as a
+  backup route).
 
 - **The CSV download shows your local time** in its first column, as `2026-12-14 13:08:01`,
   so Excel reads it as a date and time straight away. Before, it showed UTC time (2 hours
@@ -42,9 +46,13 @@ Your saved readings are kept.
 
 ## How to update
 
-Download `WeatherPi-update-2.1.0.zip`, extract it, and follow
-**How to update your WeatherPi.txt** inside it. It takes about 30 minutes, most of it waiting.
-You need the SD-to-USB adapter and a Windows PC.
+1. Install **WeatherPi Companion 0.3.0** first (from the `v0.3.0` release on this page).
+2. Open **WeatherPi Companion** and click **Update your station** on the home screen: it
+   downloads this update, backs up your readings and checks the backup, shuts the WeatherPi down
+   safely, and puts the update on its memory card for you. It takes about 30 minutes, most of it
+   waiting, and you'll need an SD card reader on your Windows PC for this one last card update.
+   (Fallback without the app: extract `WeatherPi-update-2.1.0.zip` and follow
+   **How to update your WeatherPi.txt** inside it.)
 
 ## Good to know
 

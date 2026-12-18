@@ -454,12 +454,15 @@ def test_make_update_package_installs_over_the_network(tmp_path, root):
     out = tmp_path / "dist"
     res = subprocess.run(
         [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-         str(REPO / "tools/boot-update/make-update.ps1"), "-OutDir", str(out),
+         str(REPO / "tools/boot-update/make-update.ps1"), "-OutDir", "dist",
          "-SigningKey", str(key), "-Signers", str(signers)],
-        check=False, capture_output=True, text=True, timeout=300)
+        cwd=tmp_path, check=False, capture_output=True, text=True, timeout=300)
     assert res.returncode == 0, res.stdout[-2000:] + res.stderr[-2000:]
     assert "signed:" in res.stdout
     data = next(out.glob("WeatherPi-update-*.zip")).read_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        bad = [i.orig_filename for i in zf.infolist() if "\\" in i.orig_filename]
+    assert not bad, f"backslash in zip entry names (breaks Linux): {bad[:3]}"
     files = upd.read_zip(data)
     mgr = upd.UpdateManager(RealRunner(), reboot=dict, signers=signers)
     assert mgr.verify_signature(files["manifest.env"], files["manifest.env.sig"])

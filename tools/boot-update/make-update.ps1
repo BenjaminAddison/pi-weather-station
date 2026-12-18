@@ -17,8 +17,9 @@ sets it to this. '' leaves the time zone alone.
 -TestFailAt checks|install|verify: a DRY-RUN package (named ...-TEST-fail-<step>.zip) whose
 update.sh fails on purpose at that step (install: after install.sh has run). Never send one.
 -SigningKey (default $env:WEATHERPI_SIGNING_KEY, else %USERPROFILE%\.ssh\weatherpi-update-signing):
-the private key that signs manifest.env as manifest.env.sig (ssh-keygen -Y sign, namespace
-weatherpi-update), so the package can also be installed over the network (D35). It asks for
+the key that signs manifest.env as manifest.env.sig (ssh-keygen -Y sign, namespace
+weatherpi-update), so the package can also be installed over the network (D35). If the key is
+loaded in ssh-agent (ssh-add), it signs through the agent with no prompt; otherwise it asks for
 the key's passphrase. The signature is then checked against pi\weatherpi\agent\update-signers,
 the keys the WeatherPi will trust. Without the key the package is built UNSIGNED: it can still
 go on the SD card, but a WeatherPi refuses it over the network. -Unsigned skips signing.
@@ -38,6 +39,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir).TrimEnd('\', '/')
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
 $init = Get-Content -Raw (Join-Path $repo 'pi\weatherpi\__init__.py')
@@ -121,8 +123,35 @@ if ($Unsigned) {
 } elseif (-not (Test-Path -LiteralPath $SigningKey)) {
     Write-Warning "No signing key at $SigningKey. UNSIGNED package: SD card only; a WeatherPi refuses it over the network."
 } else {
+    # If the public half is loaded in ssh-agent, pass the .pub file so ssh-keygen signs via
+    # the agent without prompting for the passphrase on every build.
+    $keyForSign = $SigningKey
+    $pubCandidate = if ($SigningKey.EndsWith('.pub')) { $SigningKey } else { "$SigningKey.pub" }
+    $inAgent = $false
+    if ((Test-Path -LiteralPath $pubCandidate) -and (Get-Command ssh-add -ErrorAction SilentlyContinue)) {
+        $pubParts = ((Get-Content -LiteralPath $pubCandidate -Raw).Trim() -split '\s+')
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $agentKeys = @(& ssh-add -L 2>$null)
+            $agentOk = ($LASTEXITCODE -eq 0)
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($agentOk -and $pubParts.Count -ge 2) {
+            $needle = "$($pubParts[0]) $($pubParts[1])"
+            if ($agentKeys | Where-Object { $p = ($_.Trim() -split '\s+'); $p.Count -ge 2 -and "$($p[0]) $($p[1])" -eq $needle }) {
+                $keyForSign = $pubCandidate
+                $inAgent = $true
+            }
+        }
+    }
+    if (-not $inAgent -and $SigningKey.EndsWith('.pub')) {
+        $privCandidate = $SigningKey.Substring(0, $SigningKey.Length - 4)
+        if (Test-Path -LiteralPath $privCandidate) { $keyForSign = $privCandidate }
+    }
     $keygen = (Get-Command ssh-keygen -ErrorAction Stop).Source
-    & $keygen -Y sign -f $SigningKey -n weatherpi-update $manifestPath
+    & $keygen -Y sign -f $keyForSign -n weatherpi-update $manifestPath
     if ($LASTEXITCODE -ne 0) { throw "ssh-keygen -Y sign failed ($LASTEXITCODE)" }
     # verify reads the signed data on stdin: cmd's < passes the file byte for byte (a
     # PowerShell 5.1 pipe would re-encode it)
@@ -144,8 +173,22 @@ $zipName = "WeatherPi-update-$version"
 if ($TestFailAt) { $zipName += "-TEST-fail-$TestFailAt" }
 $zip = Join-Path $OutDir "$zipName.zip"
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+# ZipFile::CreateFromDirectory in Windows PowerShell 5.1 (.NET Framework) writes backslash
+# entry names, which Linux keeps literal instead of treating as folders. Write "/" explicitly.
+$archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    $base = Split-Path $stage -Leaf
+    foreach ($file in (Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName)) {
+        $rel = $file.FullName.Substring($stage.Length + 1) -replace '\\', '/'
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $archive, $file.FullName, "$base/$rel", [IO.Compression.CompressionLevel]::Optimal
+        ) | Out-Null
+    }
+} finally {
+    $archive.Dispose()
+}
 $zipHash = -join ($sha.ComputeHash([IO.File]::ReadAllBytes($zip)) | ForEach-Object { $_.ToString('x2') })
 [IO.File]::WriteAllText("$zip.sha256", "$zipHash  $(Split-Path $zip -Leaf)`n", $utf8)
 

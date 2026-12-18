@@ -212,6 +212,18 @@ def test_open_package_refuses_damaged_odd_and_unsafe(tmp_path):
     notzip.write_bytes(b"not a zip")
     with pytest.raises(StationUpdateError):
         su.open_package(notzip, tmp_path / "w4")
+    # Windows Python turns "\" into "/" when reading ZipInfo.filename, hiding zips that
+    # Linux refuses; open_package checks raw orig_filename too.
+    good = make_package(tmp_path, name="good-for-backslash.zip")
+    backslash_zip = tmp_path / "backslash.zip"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(backslash_zip, "w") as dst:
+        for info in src.infolist():
+            zi = zipfile.ZipInfo("x")
+            zi.filename = info.filename.replace("/", "\\")
+            dst.writestr(zi, src.read(info))
+    with pytest.raises(StationUpdateError, match="backslash") as e:
+        su.open_package(backslash_zip, tmp_path / "w5")
+    assert e.value.code == "bad_package"
 
 
 # --------------------------------------------------------------------------- the card

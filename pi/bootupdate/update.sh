@@ -165,6 +165,14 @@ fi
 
 step "5/6 Time zone"
 tz_now="$(timeout 30 timedatectl show -p Timezone --value 2>/dev/null)"
+if [ -z "$tz_now" ] && [ -L "$R/etc/localtime" ]; then
+    # kernel-command-line.target has no D-Bus, and timedatectl set-timezone on Trixie leaves
+    # /etc/timezone at Raspberry Pi OS's stock Europe/London while updating /etc/localtime.
+    tz_link="$(readlink "$R/etc/localtime" 2>/dev/null)"
+    case "$tz_link" in
+        *zoneinfo/*) tz_now="${tz_link#*zoneinfo/}" ;;
+    esac
+fi
 [ -n "$tz_now" ] || tz_now="$(cat "$R/etc/timezone" 2>/dev/null)"
 log "time zone: ${tz_now:-unknown}"
 case "$tz_now" in
@@ -222,7 +230,7 @@ fi
 # ---- 4. diagnostics (always) -------------------------------------------------------------
 step "Diagnostics"
 log "--- timedatectl"
-out timeout 30 timedatectl || log "(timedatectl failed)"
+out timeout 30 timedatectl || log "(no D-Bus in update boot; utc=$(date -u +%Y-%m-%dT%H:%M:%SZ), localtime=$(readlink "$R/etc/localtime" 2>/dev/null))"
 log "--- first 3 temperature readings (id, timestamp, temp_c)"
 out timeout 120 sqlite3 -readonly "$DB" \
     "SELECT id, timestamp, temp_c FROM temperature_readings ORDER BY id LIMIT 3"
