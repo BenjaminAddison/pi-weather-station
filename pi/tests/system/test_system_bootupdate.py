@@ -58,7 +58,9 @@ if buf.strip() and not buf.strip().startswith("--"):
 
 
 def stub(bin_dir: Path, name: str, body: str) -> None:
-    (bin_dir / name).write_text("#!/bin/bash\n" + body + "\n", encoding="utf-8", newline="\n")
+    path = bin_dir / name
+    path.write_text("#!/bin/bash\n" + body + "\n", encoding="utf-8", newline="\n")
+    path.chmod(0o755)  # Linux/macOS ignore a non-executable stub on PATH
 
 
 @pytest.fixture
