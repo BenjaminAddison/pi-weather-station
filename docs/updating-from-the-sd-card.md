@@ -159,6 +159,14 @@ reads a half-written backup.
   package (`found 0` `weatherpi-update` folders). `make-update.ps1` writes entries with `/`
   explicitly via `ZipArchive` (and resolves `-OutDir` before slicing relative paths), and both
   `open_package` and the package test reject any raw entry name (`orig_filename`) containing `\`.
+- **Files on the root filesystem are staged, then committed.** `install.sh` used to write units,
+  scripts and `/etc` files with `install` straight onto the target, which deletes the old file
+  and creates a new one whose data ext4 writes back lazily. The dry run pulled the power during
+  the install step (case 19b, 2026-12-18): every file it had written was 0 bytes afterwards,
+  systemd read the empty units as masked, and the station came up with no logger, dashboard or
+  agent (only SSH over Tailscale still worked). `put` now writes `DEST.weatherpi-new`, and
+  `commit_files` syncs once, renames each into place and syncs again, like the code folder
+  (staged, synced, `mv --exchange`). A cut leaves every file the old or the new version.
 - **No D-Bus in the update boot.** `kernel-command-line.target` doesn't start `dbus` or
   `systemd-timedated`, so `timedatectl` fails there. And on Debian Trixie `timedatectl set-timezone`
   updates the `/etc/localtime` symlink without touching `/etc/timezone` (which keeps Raspberry Pi

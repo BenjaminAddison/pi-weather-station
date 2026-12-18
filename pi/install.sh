@@ -76,10 +76,29 @@ mkd() { # mkd MODE OWNER:GROUP DIR
         chown "$2" "$3"
     fi
 }
-put() { # put MODE SRC DEST  (root-owned file, parent dirs created 0755)
-    install -D -m "$1" "$2" "$3"
-    own root:root "$3"
+# Files are staged, then committed together: put writes DEST.weatherpi-new, commit_files syncs
+# once and renames each over its DEST, then syncs again. `install` straight onto DEST deletes
+# the old file and writes a new one whose data ext4 flushes lazily (up to ~30 s), so a power
+# cut left every unit, script and /etc file EMPTY (found in the dry run, 2026-12-18: all
+# weatherpi units 0 bytes, which systemd reads as masked: no logger, no dashboard, no agent).
+# Staged, a cut leaves each file old or new, never empty. Leftover *.weatherpi-new files are
+# harmless: systemd, sshd and nftables only read *.service/*.conf/*.nft.
+PENDING=()
+put() { # put MODE SRC DEST  (root-owned file, parent dirs created 0755; committed later)
+    install -D -m "$1" "$2" "$3.weatherpi-new"
+    own root:root "$3.weatherpi-new"
+    PENDING+=("$3")
     log "  $3"
+}
+commit_files() {
+    [ "${#PENDING[@]}" -gt 0 ] || return 0
+    sync
+    local d
+    for d in "${PENDING[@]}"; do
+        mv -f "$d.weatherpi-new" "$d"
+    done
+    sync
+    PENDING=()
 }
 
 # --- 1. System user/group ---------------------------------------------------------
@@ -167,13 +186,9 @@ if [ ! -e "$cfg" ] || [ "$FORCE_CONFIG" -eq 1 ]; then
 elif cmp -s "$SRC/config.yaml" "$cfg"; then
     log "config: $cfg already up to date"
 elif is_stock_config "$cfg"; then
-    # temp file -> sync -> rename: a power cut leaves the old or the new file, never a
-    # truncated one (the services don't start with an unreadable config)
+    # staged like every put (commit_files): a cut leaves the old or the new file
     log "config: replacing the unedited config from an earlier release"
-    put 0644 "$SRC/config.yaml" "$cfg.weatherpi-new"
-    sync
-    mv -f "$cfg.weatherpi-new" "$cfg"
-    sync
+    put 0644 "$SRC/config.yaml" "$cfg"
 else
     log "config: keeping existing $cfg (differs from the repo; --force-config replaces it)"
 fi
@@ -215,6 +230,10 @@ while IFS= read -r -d '' f; do
     esac
     put "$mode" "$f" "$(T "/etc/$rel")"
 done < <(find "$SRC/etc" -type f -print0 | sort -z)
+
+# --- 7b. Commit the staged files (sync, rename each into place, sync) ---------------
+log "committing $(printf '%s' "${#PENDING[@]}") files"
+commit_files
 
 # --- 8. Data dirs (firstboot re-checks these on the device) ------------------------
 log "data dirs"

@@ -108,6 +108,10 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
   FAT driver writes a renamed file's directory entry seconds late, so a power cut just after an
   update was armed (or maintenance mode switched) could leave `cmdline.txt` pointing at freed
   space; the boot-time disk check then emptied it, and the following start failed.
+- A power cut in the middle of an update's install step no longer empties the systemd units,
+  scripts and `/etc` files: `install.sh` stages each file as `*.weatherpi-new`, syncs, then
+  renames them into place. Before, every unit was left 0 bytes (systemd treats that as masked:
+  no logging, no dashboard, no agent to reach it).
 
 ### Known limits
 - Rows stored before 2.1.0 with a sentinel averaged into them aren't exact 85/−127 values, so

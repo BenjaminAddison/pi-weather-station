@@ -77,6 +77,8 @@ def test_tree(bash, src, root):
     assert (root / "etc/systemd/journald.conf.d/weatherpi.conf").is_file()
     assert (root / "etc/rpi/swap.conf.d/50-weatherpi.conf").is_file()
 
+    assert not list(root.rglob("*.weatherpi-new")), "every staged file was committed"
+
     for d in ("var/lib/weatherpi/db", "var/lib/weatherpi/agent", "var/backups/weatherpi"):
         assert (root / d).is_dir()
     assert not (root / "var/lib/weatherpi/firstboot.done").exists(), "firstboot must still run"
@@ -110,6 +112,38 @@ def test_rerun_is_idempotent_and_keeps_local_state(bash, src, root):
 
     out = ok(install(bash, src, root, "--skip-users")).stdout
     assert "already up to date" in out
+
+
+def test_a_cut_before_the_commit_leaves_the_previous_files_whole(bash, src, root, tmp_path):
+    """Dry run 2026-12-18: power cut mid-install left every unit, script and /etc file 0 bytes
+    (install wrote them in place; ext4 flushes data lazily), and systemd read the empty units as
+    masked. Files are now staged as *.weatherpi-new and renamed only after a sync: stop the
+    install at the first rename and the live files must still be the previous release's."""
+    ok(install(bash, src, root, "--skip-users"))
+    units = root / "etc/systemd/system"
+    old_unit = (units / "weatherpi-logger.service").read_bytes()
+    old_script = (root / "opt/weatherpi/scripts/backup.sh").read_bytes()
+    (src / "systemd/weatherpi-logger.service").write_bytes(old_unit + b"# next release\n")
+    (src / "scripts/backup.sh").write_bytes(old_script + b"# next release\n")
+
+    stub = tmp_path / "stub"
+    stub.mkdir()
+    (stub / "mv").write_text(  # "power cut": the first rename of a staged file never happens
+        '#!/bin/bash\nfor a in "$@"; do case "$a" in *.weatherpi-new) exit 1 ;; esac; done\n'
+        'exec /usr/bin/mv "$@"\n', newline="\n")
+    cmd = (f'cd "{stub.as_posix()}" && chmod +x mv && PATH="$PWD:$PATH" exec bash '
+           f'"{(src / "install.sh").as_posix()}" --root "{root.as_posix()}" --no-enable '
+           f'--skip-users')
+    result = run_bash(bash, "-c", cmd)
+    assert result.returncode != 0, result.stdout
+    assert (units / "weatherpi-logger.service").read_bytes() == old_unit  # whole, not empty
+    assert (root / "opt/weatherpi/scripts/backup.sh").read_bytes() == old_script
+    assert (units / "weatherpi-logger.service.weatherpi-new").read_bytes().endswith(
+        b"# next release\n")  # staged, complete
+
+    ok(install(bash, src, root, "--skip-users"))  # the next run commits and cleans up
+    assert (units / "weatherpi-logger.service").read_bytes().endswith(b"# next release\n")
+    assert not list(root.rglob("*.weatherpi-new"))
 
 
 def test_debian_nftables_conf_is_saved_once(bash, src, root):
