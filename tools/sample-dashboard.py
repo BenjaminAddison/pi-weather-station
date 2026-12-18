@@ -10,6 +10,7 @@ it isn't a pretend Pi for the Companion app (there is none, D27).
     python tools/sample-dashboard.py                    # http://127.0.0.1:8080
     python tools/sample-dashboard.py --reset --days 14  # new sample history
     python tools/sample-dashboard.py --clock unsynced   # show the "clock not set" notice
+    python tools/sample-dashboard.py --reset --clean    # demo data: no spikes, no missing day
 
 What the sample data has (D30):
 * ``--days`` of history at the write interval: a daily cycle (coolest about 05:30, warmest
@@ -52,6 +53,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="delete the sample database and make a new one")
     p.add_argument("--days", type=int, default=int(env("SAMPLE_DAYS", "10")),
                    help="days of history to seed (default 10)")
+    p.add_argument("--clean", action="store_true",
+                   help="seed without the old logger's bad rows and the missing day (for demos)")
     p.add_argument("--seed", type=int, default=int(env("SAMPLE_SEED", "2026")),
                    help="random seed for the sample data")
     p.add_argument("--live", action=argparse.BooleanOptionalAction,
@@ -125,17 +128,18 @@ class Weather:
 # ---------- seeding ----------
 
 def seed(db_path: Path, weather: Weather, rnd: random.Random, days: int, interval: int,
-         now: datetime) -> dict:
-    """History like the pre-2.1.0 logger would have stored it (sentinels averaged in)."""
+         now: datetime, clean: bool = False) -> dict:
+    """History like the pre-2.1.0 logger would have stored it (sentinels averaged in), or with
+    ``clean`` like the 2.1.0 logger stores it (no sentinels, no missing day)."""
     polls = max(1, interval // 30)  # the logger polls every 30 s and stores the average
     start = now - timedelta(days=days)
-    gap_day = (now - timedelta(days=3)).astimezone(weather.tz).date()  # a day with no data
+    gap_day = None if clean else (now - timedelta(days=3)).astimezone(weather.tz).date()
     temps, rains, kinds = [], [], {"85 averaged": 0, "-127 averaged": 0, "85.0": 0, "-127.0": 0}
     ts = start
     while ts <= now:
         if ts.astimezone(weather.tz).date() != gap_day:
             value = weather.at(ts) + rnd.gauss(0, 0.25)
-            roll = rnd.random()
+            roll = 1.0 if clean else rnd.random()
             if roll < 0.004:
                 value += (85.0 - value) / polls
                 kinds["85 averaged"] += 1
@@ -240,7 +244,7 @@ def main(argv: list[str] | None = None) -> None:
     db = Database(db_path)
     if fresh:
         summary = seed(db_path, weather, rnd, args.days, args.history_interval,
-                       datetime.now(UTC))
+                       datetime.now(UTC), clean=args.clean)
         print("seeded", db_path, summary, flush=True)
 
     flag = paths.TIMESYNC_SYNCED_FILE
