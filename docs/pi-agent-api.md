@@ -217,7 +217,7 @@ Checks, all **before anything is written** to the boot partition:
 2. **Every file.** `manifest.env`'s `WEATHERPI_UPDATE_SUMS_SHA256` must be the SHA-256 of `SHA256SUMS`, every file listed there must be in the zip with that hash, and every other file in the folder must be one of `SHA256SUMS`, `manifest.env`, `manifest.env.sig`. So the signature covers every file that's written.
 3. **Shape.** `start.sh`, `update.sh`, `WEATHERPI_UPDATE_VERSION` and `WEATHERPI_UPDATE_ID` present; no absolute paths, `..`, backslashes or links; at most 32 MiB uploaded, 128 MiB and 5000 files unpacked.
 4. **Version.** Not older than the running Pi software (the same version again is allowed, to repair).
-5. **State.** No update armed already (`cmdline.txt` armed or a folder in state `armed`), no WiFi connect or Tailscale login running, no backup or restore running, no other upload, enough free space on the boot partition.
+5. **State.** No update armed already (`cmdline.txt` armed; a folder whose `STATE` still says `armed` under a normal `cmdline.txt` doesn't count: that update boot ended before `update.sh` began and `start.sh` already put the normal start back, so it is replaced like a finished one), no WiFi connect or Tailscale login running, no backup or restore running, no other upload, enough free space on the boot partition.
 
 Then: write the folder as `weatherpi-update.new`, check it on disk against `SHA256SUMS`, swap it in for any earlier `weatherpi-update/` (whose `STATE` said it was finished), arm, reboot. If writing or arming fails, the new folder is removed and nothing is armed.
 

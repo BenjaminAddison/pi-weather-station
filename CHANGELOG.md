@@ -99,6 +99,10 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
 - The agent's command runner passes input to commands as exact UTF-8 bytes (no newline
   translation), so signed data reaches `ssh-keygen` unchanged; damaged update zips and damaged
   backup restores always return HTTP `400`, never `500`.
+- An update counts as pending (`409 update_pending`) only while `cmdline.txt` is armed. A folder
+  whose `STATE` still said `armed` after an update boot that ended before `update.sh` began (a
+  power cut in its first second) used to block every later update, restore and maintenance
+  change, and restarting didn't clear it.
 
 ### Known limits
 - Rows stored before 2.1.0 with a sentinel averaged into them aren't exact 85/−127 values, so

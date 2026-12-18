@@ -156,6 +156,34 @@ def test_replaces_a_finished_update_and_reports_the_last_result(station, boot):
     assert client.get("/v1/system/update", headers=headers).json()["update"]["state"] == "armed"
 
 
+def test_a_folder_left_armed_under_a_normal_cmdline_doesnt_block(station, boot):
+    # An update boot that ended before update.sh began (power cut in its first second, or a
+    # missing update.sh): start.sh put cmdline.txt back but STATE still says "armed". Found on
+    # the test Pi: every update, restore and maintenance change answered 409 update_pending,
+    # and restarting didn't clear it.
+    client, headers, agent = station
+    old = boot / "weatherpi-update"
+    old.mkdir()
+    (old / "manifest.env").write_text("WEATHERPI_UPDATE_VERSION=2.1.0\n"
+                                      "WEATHERPI_UPDATE_ID=0ld1d\n")
+    (old / "STATE").write_text("armed 0ld1d 2026-12-18T10:20:47Z\n")
+    st = client.get("/v1/system/update", headers=headers).json()
+    assert st["update"]["state"] == "armed"  # reported as it is on the card
+    assert agent.update.blocking() is None  # restore and maintenance aren't refused
+    r = send(client, headers, build())
+    assert r.status_code == 202, r.text
+    assert (boot / "cmdline.txt").read_bytes() == armed_cmdline(ORIGINAL)
+    assert (old / "STATE").read_text().startswith(f"armed {r.json()['id']} ")
+
+
+def test_an_armed_cmdline_still_blocks(station, boot):
+    client, headers, _ = station
+    assert send(client, headers, build()).status_code == 202
+    r = send(client, headers, build("2.3.0"))
+    assert r.status_code == 409 and r.json()["error"] == "update_pending", r.text
+    assert agent_of(client).update.blocking().code == "update_pending"
+
+
 def test_status_when_there_is_nothing(station):
     client, headers, _ = station
     st = client.get("/v1/system/update", headers=headers).json()

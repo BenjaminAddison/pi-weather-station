@@ -225,15 +225,18 @@ class UpdateManager:
         return self._lock.locked()
 
     def armed(self) -> bool:
-        """An update waits for the next start (``cmdline.txt`` armed, or a folder in state
-        ``armed``): the reboot is moments away, or the next one installs it."""
+        """An update waits for the next start (``cmdline.txt`` armed): the reboot is moments
+        away, or the next one installs it.
+
+        Only ``cmdline.txt`` counts. Arming changes it before it writes ``STATE armed``, so a
+        folder still ``armed`` under a normal ``cmdline.txt`` is an update boot that ended
+        before update.sh began (a power cut in its first second, a missing update.sh):
+        start.sh already put the normal start back, so nothing is waiting. Counting it would
+        refuse every update, restore and maintenance change from then on."""
         try:
-            if is_armed((self.boot / "cmdline.txt").read_bytes()):
-                return True
+            return is_armed((self.boot / "cmdline.txt").read_bytes())
         except OSError:
-            pass
-        state = read_state(self.boot / UPDATE_DIR)
-        return state is not None and state[0] == "armed"
+            return False
 
     def blocking(self) -> ApiError | None:
         """For other endpoints that mustn't run now (maintenance mode, restore): the error
