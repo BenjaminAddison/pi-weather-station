@@ -470,8 +470,8 @@ class FakeAgent:
                                 "sensor_id": "28-000000000001" if self.temp_present else None,
                                 "read_at": "2026-10-19T11:04:30Z"},
                 "rain": {"tips_today": self.tips_today,
-                         "mm_today": round(self.tips_today * 0.2794, 2),
-                         "last_tip_at": self.last_tip_at, "mm_per_tip": 0.2794},
+                         "mm_today": round(self.tips_today * 0.3537, 2),
+                         "last_tip_at": self.last_tip_at, "mm_per_tip": 0.3537},
                 "logger": {"alive": self.logger_alive, "last_heartbeat": "2026-10-19T11:00:00Z",
                            "stale_seconds": 12}})
         if (method, path) == ("GET", "/v1/diagnostics"):

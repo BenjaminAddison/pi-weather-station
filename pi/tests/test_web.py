@@ -95,7 +95,7 @@ def test_local_midnight_system_tz_across_dst(monkeypatch):  # pragma: no cover -
 def test_current_counts_rain_since_local_midnight(seeded):
     data = client_for(seeded).get("/api/current").json()
     assert data["rain_today"] == 3
-    assert data["rain_mm_today"] == pytest.approx(3 * 0.2794, abs=1e-3)
+    assert data["rain_mm_today"] == pytest.approx(3 * 0.3537, abs=1e-3)
     assert data["temp_c"] == 10.0  # newest reading (i=0)
     assert data["temp_present"] is True
     assert data["today_start"] == "2026-10-18T22:00:00+00:00"
@@ -146,6 +146,12 @@ def test_history_ranges(seeded, rng, n_temps, n_rains):
     assert stamps == sorted(stamps)
     assert set(data["temps"][0]) == {"timestamp", "temp_c"}
     assert all(datetime.fromisoformat(r).utcoffset() == timedelta(0) for r in data["rains"])
+
+
+def test_history_reports_mm_per_tip(seeded):
+    cfg = make_config()
+    cfg["rain"]["mm_per_tip"] = 0.5
+    assert client_for(seeded, cfg).get("/api/history?range=24h").json()["mm_per_tip"] == 0.5
 
 
 def test_history_reports_its_window(seeded):

@@ -7,7 +7,8 @@ also takes ``all`` and returns the window's ``start`` and ``end`` (the dashboard
 drives both the charts and the CSV export); Chart.js is served from ``/static`` instead of a CDN.
 2.1.0 (D30, D31): ``/api/current`` returns ``today`` (min/max/range with their times) and
 ``clock_synced``; ``/api/history`` returns ``days`` (each local day's min and max, for the
-chart's stepped lines); ``/api/daily.csv?range=...`` is the per-day summary. D34: the raw
+chart's stepped lines) and ``mm_per_tip`` (the rain chart is in mm);
+``/api/daily.csv?range=...`` is the per-day summary. D34: the raw
 export's columns are ``time,temp_c,rain_tip,timestamp_utc`` (``time`` is station-local).
 
 "Today" and every day boundary are local midnights in the station's timezone (the Pi's
@@ -319,6 +320,7 @@ def create_app(
         # Today's entry is added fresh, so the chart's today step matches the Today row.
         payload = {k: v for k, v in cached.items() if k != "past_days"}
         payload["days"] = with_today(cached["past_days"], today)
+        payload["mm_per_tip"] = mm_per_tip
         return payload
 
     @app.get("/api/daily.csv")

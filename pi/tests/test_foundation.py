@@ -6,7 +6,7 @@ from weatherpi.db import Database
 
 def test_config_defaults_and_cli_lookup(tmp_path):
     cfg = config.load_config(tmp_path / "missing.yaml")
-    assert config.get_value("rain.mm_per_tip", cfg) == 0.2794
+    assert config.get_value("rain.mm_per_tip", cfg) == 0.3537
     assert config.get_value("agent.interfaces.0", cfg) == "usb0"
 
 
@@ -15,7 +15,7 @@ def test_config_file_overrides_merge(tmp_path):
     f.write_text("rain:\n  gpio_pin: 27\n")
     cfg = config.load_config(f)
     assert cfg["rain"]["gpio_pin"] == 27
-    assert cfg["rain"]["mm_per_tip"] == 0.2794
+    assert cfg["rain"]["mm_per_tip"] == 0.3537
 
 
 def test_db_roundtrip_and_backup(tmp_path):

@@ -282,18 +282,21 @@ async function loadData() {
     // One bar per hour (24h), day (7d, 30d) or day/month ("all"), empty ones included.
     const buckets = steps(start, end, unit);
     const index = new Map(buckets.map((t, i) => [t, i]));
-    const rainData = buckets.map(() => 0);
+    const tipCounts = buckets.map(() => 0);
     hist.rains.forEach(r => {
       const i = index.get(floorTo(Date.parse(r), unit));
-      if (i !== undefined) rainData[i] += 1;
+      if (i !== undefined) tipCounts[i] += 1;
     });
+    const mmPerTip = hist.mm_per_tip ?? 0.3537;
+    const rainData = tipCounts.map(n => +(n * mmPerTip).toFixed(2));
 
     rainChart = new Chart(rainCtx, {
       type: 'bar',
-      data: { labels: buckets.map(t => fmt(t, unit)), datasets: [{ label: 'Rain tips', data: rainData, backgroundColor: '#0ea5e9' }] },
+      data: { labels: buckets.map(t => fmt(t, unit)), datasets: [{ label: 'Rain mm', data: rainData, backgroundColor: '#0ea5e9' }] },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
-        scales: { x: { ticks: { maxRotation: 0, autoSkipPadding: 12 } }, y: { beginAtZero: true, ticks: { stepSize: 1 } } }
+        plugins: { tooltip: { callbacks: { label: item => `Rain: ${item.parsed.y.toFixed(1)} mm` } } },
+        scales: { x: { ticks: { maxRotation: 0, autoSkipPadding: 12 } }, y: { beginAtZero: true, title: { display: true, text: 'mm' } } }
       }
     });
   } catch (e) {

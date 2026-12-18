@@ -20,7 +20,7 @@ def test_sensors_live_without_db(claimed):
     assert live["temperature"]["celsius"] == 21.5
     assert live["temperature"]["sensor_id"] == "28-00000fake001"
     assert live["rain"] == {"tips_today": 0, "mm_today": 0.0, "last_tip_at": None,
-                            "mm_per_tip": 0.2794}
+                            "mm_per_tip": 0.3537}
     assert live["logger"] == {"alive": False, "last_heartbeat": None, "stale_seconds": None}
     assert not paths.DB_FILE.exists()  # the agent never creates the logger's DB
 
@@ -36,7 +36,7 @@ def test_sensors_live_with_data(claimed):
     db.close()
     live = client.get("/v1/sensors/live", headers=h).json()
     assert live["rain"]["tips_today"] == 2
-    assert live["rain"]["mm_today"] == round(2 * 0.2794, 4)
+    assert live["rain"]["mm_today"] == round(2 * 0.3537, 4)
     assert live["rain"]["last_tip_at"] == now.strftime("%Y-%m-%dT%H:%M:%SZ")
     assert live["logger"]["alive"] is True
     assert 11 <= live["logger"]["stale_seconds"] <= 15
@@ -72,7 +72,7 @@ def test_diagnostics_shape_and_redaction(claimed, root):
                                                     "dwc2,dr_mode=peripheral"]
     assert d["hardware"]["gpio17_level"] == 1
     assert d["hardware"]["w1_devices"] == ["28-00000fake001"]
-    assert d["config"]["effective"]["rain"]["mm_per_tip"] == 0.2794
+    assert d["config"]["effective"]["rain"]["mm_per_tip"] == 0.3537
     text = json.dumps(d)
     assert "tskey-auth-kFAKE1CNTRL" not in text and "tskey-[REDACTED]" in text
     assert "fake-psk-value" not in text

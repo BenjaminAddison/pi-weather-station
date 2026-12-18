@@ -10,7 +10,7 @@ temp:
 
 rain:
   gpio_pin: 17           # tipping bucket reed switch, BCM 17 / physical 11, pull-up
-  mm_per_tip: 0.2794
+  mm_per_tip: 0.3537
   bounce_time: 0.5
 
 logger:

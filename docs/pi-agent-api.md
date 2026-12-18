@@ -137,7 +137,7 @@ Runs `tailscale serve --bg http://127.0.0.1:8080`. → `200 {status}` · `409 se
 ```json
 {
   "temperature": {"present": false, "celsius": null, "sensor_id": null, "read_at": null},
-  "rain": {"tips_today": 3, "mm_today": 0.84, "last_tip_at": "...", "mm_per_tip": 0.2794},
+  "rain": {"tips_today": 3, "mm_today": 1.06, "last_tip_at": "...", "mm_per_tip": 0.3537},
   "logger": {"alive": true, "last_heartbeat": "...", "stale_seconds": 12}
 }
 ```

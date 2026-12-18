@@ -25,7 +25,7 @@ The v1 code and its data backups are kept privately, outside this repo; v2 doesn
 | Board | Raspberry Pi Zero W Rev 1.1, ARMv6 (BCM2835), 512 MB, 2.4 GHz WiFi |
 | Ports | `PWR` micro-USB (power only); `USB` micro-USB (data/OTG, used for the gadget) |
 | Temperature | DS18B20 1-Wire on **BCM GPIO 9 / physical pin 21**, `dtoverlay=w1-gpio,gpiopin=9`, read from `/sys/bus/w1/devices/28-*/w1_slave` |
-| Rain | Misol tipping bucket (reed switch) on **BCM GPIO 17 / physical pin 11**, pull-up, **0.2794 mm per tip** |
+| Rain | Misol tipping bucket (reed switch) on **BCM GPIO 17 / physical pin 11**, pull-up, **0.3537 mm per tip** |
 | LED | Green ACT LED (`/sys/class/leds/ACT`) |
 
 The temperature sensor wasn't detected on 2026-08-18 (no `28-*` device). It's out of scope for now; the software must handle a missing sensor gracefully.

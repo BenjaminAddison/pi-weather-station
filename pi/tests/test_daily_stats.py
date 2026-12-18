@@ -341,7 +341,7 @@ def test_history_all_days_from_first_reading(normal_day):
 
 def test_history_still_has_its_old_keys(normal_day):
     data = client_for(normal_day).get("/api/history?range=24h").json()
-    assert {"temps", "rains", "range", "start", "end", "days"} == set(data)
+    assert {"temps", "rains", "range", "start", "end", "days", "mm_per_tip"} == set(data)
 
 
 # ---------- daily summary CSV ----------

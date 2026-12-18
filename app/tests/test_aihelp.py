@@ -95,7 +95,7 @@ def test_short_known_secrets_ignored():
 @pytest.mark.parametrize("text", [
     "PasswordAuthentication yes",
     "weatherpi-logger.service: active (running)",
-    "Rain today: 0.84 mm (3 tips)",
+    "Rain today: 1.06 mm (3 tips)",
     "dtoverlay=w1-gpio,gpiopin=9",
     "nodekey:0000aaaa1111",
     "backend_state: Running",
@@ -172,7 +172,7 @@ def test_build_pack_contains_sections_and_is_redacted():
     # base text present and unmodified
     assert text.startswith("# WeatherPi help pack")
     assert "BCM GPIO 9 (physical pin 21)" in text and "BCM GPIO 17 (physical pin 11)" in text
-    assert "0.2794 mm" in text
+    assert "0.3537 mm" in text
     assert "Never ask for passwords" in text
     # owner + diagnostics + host checks + log
     assert "No data since Tuesday" in text
@@ -203,7 +203,7 @@ def test_build_pack_when_offline_and_emails_hidden():
 def test_base_instructions_resource():
     base = aihelp.base_instructions()
     for needle in ("DS18B20", "BCM GPIO 9", "physical pin 21", "BCM GPIO 17", "physical pin 11",
-                   "0.2794", "weatherpi-logger", "weatherpi-agent", "tailscale serve",
+                   "0.3537", "weatherpi-logger", "weatherpi-agent", "tailscale serve",
                    "paste the output", "Never ask for passwords", "Safe vs. unsafe"):
         assert needle in base, needle
 

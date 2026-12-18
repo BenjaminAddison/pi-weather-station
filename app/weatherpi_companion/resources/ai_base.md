@@ -36,7 +36,7 @@ the problem.
   `/sys/bus/w1/devices/28-*/w1_slave`. A missing sensor is reported as "not connected";
   everything else keeps working.
 - **Rain:** Misol tipping-bucket gauge (reed switch) on **BCM GPIO 17 (physical pin 11)**,
-  internal pull-up, **0.2794 mm of rain per tip**. Each tip is one row in the database.
+  internal pull-up, **0.3537 mm of rain per tip**. Each tip is one row in the database.
 - **LED:** the green ACT LED. After a WiFi change it blinks 3 times for success, or once
   long for failure.
 - There is no real-time clock: the time comes from the internet (NTP) or from the

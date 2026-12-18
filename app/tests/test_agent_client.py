@@ -229,7 +229,7 @@ def test_sensors_and_diagnostics():
     agent = claimed_agent()
     s = usb(agent).sensors_live()
     assert s.temperature.present and s.temperature.celsius == 21.4
-    assert s.rain.tips_today == 3 and s.rain.mm_per_tip == 0.2794
+    assert s.rain.tips_today == 3 and s.rain.mm_per_tip == 0.3537
     assert s.logger.alive and s.logger.stale_seconds == 12
     empty = ac.SensorsLive.from_json({})
     assert not empty.temperature.present and empty.rain.tips_today == 0

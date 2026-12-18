@@ -336,7 +336,7 @@ class SensorsLive:
                 tips_today=_i(r, "tips_today", 0) or 0,
                 mm_today=_f(r, "mm_today") or 0.0,
                 last_tip_at=_s(r, "last_tip_at"),
-                mm_per_tip=_f(r, "mm_per_tip") or 0.2794,
+                mm_per_tip=_f(r, "mm_per_tip") or 0.3537,
             ),
             logger=LoggerLive(
                 alive=bool(lg.get("alive", False)),
