@@ -162,6 +162,36 @@ def test_arm_never_writes_cmdline_in_place(tmp_path, monkeypatch):
                          ("cmdline.txt.weatherpi-tmp", "cmdline.txt")]  # backup first
 
 
+def test_write_atomic_flushes_the_renamed_file_before_returning(tmp_path, monkeypatch):
+    # On vfat the rename leaves the target's directory slot (first cluster, size) unwritten
+    # until the moved inode is written back; fsyncing only the folder doesn't write it. Found
+    # on the test Pi: power pulled ~1 s after arming left cmdline.txt pointing at freed
+    # clusters, and the boot-time fsck then truncated it to 0 bytes (an unbootable Pi).
+    target = tmp_path / "cmdline.txt"
+    target.write_bytes(ORIGINAL)
+    events = []
+    real_replace = bootupdate_fsutil.os.replace
+    monkeypatch.setattr(bootupdate_fsutil.os, "replace",
+                        lambda s, d: (events.append(("replace", Path(d).name)), real_replace(s, d)))
+    monkeypatch.setattr(bootupdate_fsutil, "_fsync_path",
+                        lambda p: events.append(("fsync", Path(p).name)))
+    monkeypatch.setattr(bootupdate_fsutil.os, "sync", lambda: events.append(("sync",)),
+                        raising=False)
+    bootupdate_fsutil.write_atomic(target, armed_cmdline(ORIGINAL))
+    assert events == [("replace", "cmdline.txt"), ("fsync", "cmdline.txt"),
+                      ("fsync", tmp_path.name), ("sync",)]
+    assert target.read_bytes() == armed_cmdline(ORIGINAL)
+
+
+def test_write_atomic_fsyncs_real_files(tmp_path):
+    # the real _fsync_path opens the renamed file (works on Windows too; folders are skipped)
+    target = tmp_path / "STATE"
+    bootupdate_fsutil.write_atomic(target, b"armed abc123 2026-12-18T11:07:08Z\n")
+    bootupdate_fsutil.write_atomic(target, b"cancelled abc123 2026-12-18T11:15:03Z\n")
+    assert target.read_bytes() == b"cancelled abc123 2026-12-18T11:15:03Z\n"
+    assert not list(tmp_path.glob("*.weatherpi-tmp"))
+
+
 def test_maintenance_mode_writes_cmdline_via_rename():
     src = (REPO / "pi/weatherpi/agent/storage.py").read_text(encoding="utf-8")
     body = src.split("def _write_cmdline", 1)[1].split("\n    def ", 1)[0]

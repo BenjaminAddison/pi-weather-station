@@ -106,13 +106,23 @@ A power cut (or a card pulled out of the PC) in the middle of an in-place overwr
 `cmdline.txt` empty or cut short, and then the Pi doesn't boot. So nothing overwrites it in
 place: the new content goes to `cmdline.txt.weatherpi-tmp`, is flushed, then renamed over
 `cmdline.txt`, and that is flushed. FAT has no journal, so this isn't atomic the way it is on
-ext4, but the rename only rewrites `cmdline.txt`'s directory entry: after a cut the file is the
-old one or the new one, never a truncated one. The worst leftover is a stray `*.weatherpi-tmp`.
+ext4. The worst leftover is a stray `*.weatherpi-tmp`.
+
+**On the Pi, the renamed file itself must be flushed.** Linux's vfat `rename` frees the old
+file's clusters and moves the temp file onto `cmdline.txt`'s directory slot, but the slot's
+first cluster and size are only written when the moved inode is written back, seconds later;
+fsyncing the folder doesn't write them. The dry run found this (case 19a, 2026-12-18): power
+pulled about a second after an update was armed left `cmdline.txt` and its backup pointing at
+freed clusters. The firmware still booted from the stale data, then the boot-time fsck
+(`fsck.repair=yes`) truncated both files to 0 bytes ("cluster chain length is 0 bytes",
+`FSCK0000.REC`), so the *next* start would have failed. `write_atomic` therefore fsyncs the
+renamed file (which writes its slot and the FAT) and the folder, then runs `sync`, before
+returning, which shrinks the window from seconds to the rename itself.
 
 | Writer | How |
 |---|---|
 | `weatherpi-update-card.ps1` (`Write-Durable`: `cmdline.txt`, the backup, `STATE`) | `WriteThrough` temp file, `Flush(true)`, `MoveFileEx(REPLACE_EXISTING \| WRITE_THROUGH)` (falls back to `File.Replace` if `Add-Type` is unavailable) |
-| `weatherpi.bootupdate arm` (`cmdline.txt`, the backup, `STATE`) | `weatherpi.fsutil.write_atomic`: fsync temp, `os.replace`, fsync the folder |
+| `weatherpi.bootupdate arm` (`cmdline.txt`, the backup, `STATE`) | `weatherpi.fsutil.write_atomic`: fsync temp, `os.replace`, fsync the renamed file and the folder, `sync` |
 | `start.sh` (the copy-back) | `cp` to the temp file, `sync`, `mv -f`, `sync`; skipped if the backup is empty, has no `root=` or is already in place |
 | `update.sh` (restore or rebuild) | same, via `put_cmdline`; skipped if `start.sh` already restored it |
 | Maintenance mode (`agent/storage.py`, D14) | `weatherpi.fsutil.write_atomic` (it used to overwrite in place) |

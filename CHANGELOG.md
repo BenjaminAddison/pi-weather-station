@@ -103,6 +103,11 @@ Installed once by hand over 0.2.1 or 0.2.2 (owner guide: docs/owner/updating-you
   whose `STATE` still said `armed` after an update boot that ended before `update.sh` began (a
   power cut in its first second) used to block every later update, restore and maintenance
   change, and restarting didn't clear it.
+- `cmdline.txt` (and the other boot-partition files) survive a power cut right after they're
+  written: `write_atomic` now fsyncs the renamed file and runs `sync` before returning. Linux's
+  FAT driver writes a renamed file's directory entry seconds late, so a power cut just after an
+  update was armed (or maintenance mode switched) could leave `cmdline.txt` pointing at freed
+  space; the boot-time disk check then emptied it, and the following start failed.
 
 ### Known limits
 - Rows stored before 2.1.0 with a sentinel averaged into them aren't exact 85/−127 values, so
