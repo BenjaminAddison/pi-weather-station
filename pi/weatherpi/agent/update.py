@@ -19,13 +19,16 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import lzma
 import os
 import re
 import shutil
 import stat
+import struct
 import tempfile
 import threading
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
@@ -119,6 +122,14 @@ class Package:
         return sum(len(b) for b in self.files.values())
 
 
+# What zipfile raises for a damaged or odd zip, not only BadZipFile: a bad header gives
+# ValueError (negative seek), UnicodeDecodeError or NotImplementedError (zip version);
+# a bad payload zlib.error, lzma.LZMAError, EOFError or NotImplementedError (unknown
+# compression); an encrypted one RuntimeError. Found by mutation fuzzing; each was a 500.
+ZIP_ERRORS = (zipfile.BadZipFile, ValueError, NotImplementedError, EOFError, OSError,
+              RuntimeError, OverflowError, zlib.error, lzma.LZMAError, struct.error)
+
+
 def read_zip(data: bytes) -> dict[str, bytes]:
     """The ``weatherpi-update/`` folder's files from the zip: {relative posix path: bytes}.
     Refuses anything unsafe or oversized; reads nothing outside that folder."""
@@ -126,7 +137,7 @@ def read_zip(data: bytes) -> dict[str, bytes]:
         raise bad(f"The update is too big ({len(data)} bytes; at most {MAX_UPLOAD}).")
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
+    except ZIP_ERRORS:
         raise bad("That isn't a WeatherPi update (not a zip file).") from None
     with zf:
         infos = zf.infolist()
@@ -154,7 +165,7 @@ def read_zip(data: bytes) -> dict[str, bytes]:
                 raise bad("The update unpacks to too much data.")
             try:
                 files[rel] = zf.read(info)
-            except (zipfile.BadZipFile, OSError, RuntimeError) as e:
+            except ZIP_ERRORS as e:
                 raise bad(f"The update zip is damaged ({name}: {e}).") from None
     return files
 

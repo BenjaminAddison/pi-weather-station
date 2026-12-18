@@ -268,6 +268,31 @@ def test_refuses_bad_zips(station, boot, data):
     nothing_changed(boot)
 
 
+def _damaged(how: str) -> bytes:
+    """A zip that can't be unpacked: corrupt deflate data, or a version zipfile refuses."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("weatherpi-update/manifest.env", b"VERSION=2.2.0\n" * 40)
+    data = bytearray(buf.getvalue())
+    if how == "deflate":
+        start = 30 + len("weatherpi-update/manifest.env")  # local header + name
+        data[start:start + 8] = b"\xff" * 8
+    else:  # "needs zip version 16.4 to extract" in the central directory
+        at = data.find(b"PK\x01\x02")
+        data[at + 6:at + 8] = (164).to_bytes(2, "little")
+    return bytes(data)
+
+
+@pytest.mark.parametrize("how", ["deflate", "version"])
+def test_a_damaged_zip_is_a_400_not_a_500(station, boot, how):
+    """zipfile raises zlib.error, NotImplementedError, LZMAError, ValueError ... for a
+    damaged zip; each used to escape read_zip as a 500. Found by mutation fuzzing."""
+    client, headers, _ = station
+    r = send(client, headers, _damaged(how))
+    assert r.status_code == 400 and r.json()["error"] == "bad_package", r.text
+    nothing_changed(boot)
+
+
 def test_refuses_an_oversized_upload(station, boot, monkeypatch):
     client, headers, _ = station
     monkeypatch.setattr(upd, "MAX_UPLOAD", 100)
