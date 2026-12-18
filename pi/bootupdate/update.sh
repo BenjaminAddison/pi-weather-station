@@ -185,6 +185,11 @@ if ok; then
     got="$(PYTHONPATH="$R/opt/weatherpi" timeout 300 python3 -c 'import weatherpi, weatherpi.logger, weatherpi.web.app, weatherpi.agent.app, weatherpi.bootupdate; print(weatherpi.__version__)' 2>&1)"
     log "installed code: $got"
     [ "$got" = "$VERSION" ] || fail "the installed code isn't version $VERSION"
+    # what the station will use (the config is kept if it was edited on this Pi)
+    for key in rain.mm_per_tip rain.bounce_time rain.glitch_filter; do
+        log "$key: $(PYTHONPATH="$R/opt/weatherpi" WEATHERPI_ROOT="${R:-/}" timeout 60 \
+            python3 -m weatherpi.config "$key" 2>&1 | tail -n 1)"
+    done
     for unit in weatherpi-logger weatherpi-web weatherpi-agent weatherpi-bootupdate; do
         state="$(systemctl is-enabled "$unit.service" 2>&1)"
         log "$unit: $state"

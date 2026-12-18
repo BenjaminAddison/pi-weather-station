@@ -152,3 +152,23 @@ def test_bad_arguments(bash, src, root):
 def test_no_restart_is_accepted(bash, src, root):
     out = ok(install(bash, src, root, "--skip-users", "--no-restart")).stdout
     assert "install: done" in out
+
+
+def test_unedited_config_from_an_earlier_release_is_replaced(bash, src, root):
+    """2.1.0 changed rain.mm_per_tip; a station installed with the 2.0.x config.yaml (never
+    edited: owner settings live in settings.yaml) must get the new one, or the change never
+    reaches it. An edited file is still kept."""
+    old = (PI_DIR / "tests/data/config-2.0.x.yaml").read_bytes()  # as shipped, byte for byte
+    assert b"mm_per_tip: 0.2794" in old
+    cfg = root / "etc/weatherpi/config.yaml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_bytes(old)
+    out = ok(install(bash, src, root, "--skip-users")).stdout
+    assert "replacing the unedited config" in out
+    assert cfg.read_bytes() == (src / "config.yaml").read_bytes()
+    assert not (root / "etc/weatherpi/config.yaml.weatherpi-new").exists()
+
+    cfg.write_bytes(old + b"# owner edit\n")
+    out = ok(install(bash, src, root, "--skip-users")).stdout
+    assert "keeping existing" in out
+    assert cfg.read_bytes().endswith(b"# owner edit\n")

@@ -115,6 +115,10 @@ find "$stage" -type d \( -name __pycache__ -o -name .pytest_cache \) -prune -exe
 find "$stage" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
 chmod -R u=rwX,go=rX "$stage"
 own -R root:root "$stage"
+# Flush the new files to the card before the swap: ext4 writes file data back lazily (up to
+# ~30 s), so a power cut just after the rename could otherwise leave empty .py files in the
+# live code dir, and a station that doesn't log. The boot update does run this, then reboots.
+sync
 # Swap in the new code and keep the old one as weatherpi.prev (manual rollback). `mv --exchange`
 # (coreutils 9.5+, Trixie) swaps both names in one step, so a power cut can't leave no code.
 dest="$(T /opt/weatherpi/weatherpi)"
@@ -142,6 +146,19 @@ put 0755 "$SRC/firstboot.sh" "$(T /opt/weatherpi/firstboot.sh)"
 put 0755 "$SRC/scripts/weatherpi-commit-etc.sh" "$(T /usr/local/sbin/weatherpi-commit-etc)"
 
 # --- 4. Config (kept if present: it may hold the owner's settings) -----------------
+# The config.yaml files earlier releases shipped. An existing file that is byte for byte one
+# of these holds no local edits (owner settings live in /data/weatherpi/settings.yaml), so an
+# update replaces it; otherwise a changed default (2.1.0: rain.mm_per_tip 0.3537) would
+# never reach a station that is already installed.
+STOCK_CONFIG_SHA256=(
+    26bec156c38ba77d99833d61deef0dc7618ca943ff9784be04595b6eba9d9305 # 2.0.x (app 0.2.x)
+)
+is_stock_config() {
+    local sum
+    sum="$(sha256sum < "$1" | cut -d' ' -f1)" || return 1
+    for s in "${STOCK_CONFIG_SHA256[@]}"; do [ "$sum" = "$s" ] && return 0; done
+    return 1
+}
 mkd 0755 root:root "$(T /etc/weatherpi)"
 cfg="$(T /etc/weatherpi/config.yaml)"
 if [ ! -e "$cfg" ] || [ "$FORCE_CONFIG" -eq 1 ]; then
@@ -149,6 +166,14 @@ if [ ! -e "$cfg" ] || [ "$FORCE_CONFIG" -eq 1 ]; then
     put 0644 "$SRC/config.yaml" "$cfg"
 elif cmp -s "$SRC/config.yaml" "$cfg"; then
     log "config: $cfg already up to date"
+elif is_stock_config "$cfg"; then
+    # temp file -> sync -> rename: a power cut leaves the old or the new file, never a
+    # truncated one (the services don't start with an unreadable config)
+    log "config: replacing the unedited config from an earlier release"
+    put 0644 "$SRC/config.yaml" "$cfg.weatherpi-new"
+    sync
+    mv -f "$cfg.weatherpi-new" "$cfg"
+    sync
 else
     log "config: keeping existing $cfg (differs from the repo; --force-config replaces it)"
 fi

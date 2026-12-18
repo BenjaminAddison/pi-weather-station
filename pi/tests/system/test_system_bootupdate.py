@@ -175,6 +175,7 @@ def test_normal_update(bash, pi):
     assert state[:2] == ["done", UPDATE_ID]
     assert "put back from cmdline.txt.weatherpi-backup" in log
     assert f"installed code: {VERSION}" in log and "database unchanged" in log
+    assert "rain.mm_per_tip: 0.3537" in log and "rain.glitch_filter: 0.005" in log
     assert (pi.root / "opt/weatherpi/weatherpi/bootupdate.py").is_file()
     assert (pi.root / "etc/systemd/system/weatherpi-bootupdate.service").is_file()
     backups = list((pi.root / "var/backups/weatherpi").glob(f"pre-update-{VERSION}-*.db"))
