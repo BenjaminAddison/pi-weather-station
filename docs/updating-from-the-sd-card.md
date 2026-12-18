@@ -221,7 +221,9 @@ with the same `bootupdate.arm` as above and reboots. Everything after that is th
 boot update, unchanged: `start.sh` restores `cmdline.txt` first, `update.sh` writes the log and
 `STATE`. A failed update starts the old software only if it failed **before** `install.sh`
 swapped the code; after that (install, the step 6 checks) the new code stays and the previous
-code is in `/opt/weatherpi/weatherpi.prev` (no automatic rollback yet). `GET /v1/system/update` reads the
+code is in `/opt/weatherpi/weatherpi.prev`. The one automatic rollback: if the new code can't be
+imported, `update.sh` swaps `weatherpi.prev` back in (units and scripts stay new), so the
+station reports its old version. `GET /v1/system/update` reads the
 result and the log back, so nobody needs the card.
 
 The station needs 2.1.0 (with agent 2.4.0 and a key in `update-signers`) **before** it can be
