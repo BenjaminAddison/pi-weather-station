@@ -404,3 +404,25 @@ def test_update_sh_writes_cmdline_only_by_rename():
     text = (PI_DIR / "bootupdate/update.sh").read_text(encoding="utf-8")
     assert '> "$CMDLINE"' not in text  # never truncated in place
     assert 'mv -f "$CMDLINE.weatherpi-tmp" "$CMDLINE"' in text
+
+
+def test_code_that_cant_be_imported_is_rolled_back(bash, pi):
+    """A package whose Python code doesn't import would leave a station that doesn't log;
+    update.sh puts the previous code back (install.sh keeps it as weatherpi.prev)."""
+    old = pi.root / "opt/weatherpi/weatherpi"
+    shutil.copytree(PI_DIR / "weatherpi", old, ignore=shutil.ignore_patterns("__pycache__"))
+    (old / "__init__.py").write_text('__version__ = "2.0.9"\n', encoding="utf-8")
+    upd = make_bundle(pi)
+    (upd / "payload/pi/weatherpi/logger.py").write_text("this is not python\n", encoding="utf-8")
+    files = sorted(p for p in upd.rglob("*") if p.is_file() and p.name not in
+                   ("SHA256SUMS", "manifest.env"))
+    (upd / "SHA256SUMS").write_text("".join(
+        f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(upd).as_posix()}\n"
+        for p in files), encoding="utf-8", newline="\n")
+    before = db_hash(pi)
+    _result, log, state = run_update(bash, pi)
+    assert_safe(pi, before)
+    assert "RESULT: FAILED (the installed code isn't version" in log
+    assert "rolled the code back to the previous version: 2.0.9" in log
+    assert (old / "__init__.py").read_text(encoding="utf-8") == '__version__ = "2.0.9"\n'
+    assert state[0] == "failed"

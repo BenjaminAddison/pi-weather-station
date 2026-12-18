@@ -184,7 +184,21 @@ step "6/6 Checks after the update"
 if ok; then
     got="$(PYTHONPATH="$R/opt/weatherpi" timeout 300 python3 -c 'import weatherpi, weatherpi.logger, weatherpi.web.app, weatherpi.agent.app, weatherpi.bootupdate; print(weatherpi.__version__)' 2>&1)"
     log "installed code: $got"
-    [ "$got" = "$VERSION" ] || fail "the installed code isn't version $VERSION"
+    if [ "$got" != "$VERSION" ]; then
+        fail "the installed code isn't version $VERSION"
+        # Code that can't even be imported would leave a station that doesn't log at all:
+        # put the previous code back (install.sh kept it). Units and scripts stay new.
+        code="$R/opt/weatherpi/weatherpi"
+        if [ -d "$code.prev" ] && { mv --exchange -T "$code.prev" "$code" 2>/dev/null ||
+            { rm -rf "$code.failed" && mv "$code" "$code.failed" && mv "$code.prev" "$code"; }; }
+        then
+            sync
+            got="$(PYTHONPATH="$R/opt/weatherpi" timeout 300 python3 -c 'import weatherpi, weatherpi.logger, weatherpi.web.app, weatherpi.agent.app; print(weatherpi.__version__)' 2>&1)"
+            log "rolled the code back to the previous version: $got"
+        else
+            log "couldn't roll the code back (no weatherpi.prev, or moving it failed)"
+        fi
+    fi
     # what the station will use (the config is kept if it was edited on this Pi)
     for key in rain.mm_per_tip rain.bounce_time rain.glitch_filter; do
         log "$key: $(PYTHONPATH="$R/opt/weatherpi" WEATHERPI_ROOT="${R:-/}" timeout 60 \
