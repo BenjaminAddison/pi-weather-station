@@ -146,3 +146,21 @@ def test_history_today_entry_is_fresh_while_head_is_cached(seeded):  # noqa: F81
     second = client.get("/api/history?range=24h").json()
     assert second["temps"] == first["temps"]
     assert second["days"][-1]["min_c"] == -5.0
+
+
+def test_threadpool_is_small(db):  # noqa: F811
+    """Each worker thread keeps its own SQLite connection; keep their number small."""
+    import anyio.to_thread
+
+    from weatherpi.web.app import WORKER_THREADS
+
+    app = create_app(make_config(), db, clock=lambda: NOW, tz=TZ, temp_present=lambda: True)
+
+    @app.get("/_tokens")
+    async def tokens() -> dict:
+        return {"n": anyio.to_thread.current_default_thread_limiter().total_tokens}
+
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as client:  # runs the lifespan
+        assert client.get("/_tokens").json()["n"] == WORKER_THREADS

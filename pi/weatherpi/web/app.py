@@ -22,11 +22,13 @@ import csv
 import io
 import json
 import time as _time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
+import anyio.to_thread
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -46,6 +48,15 @@ HISTORY_RANGES = {
     "30d": timedelta(days=30),
 }
 EXPORT_EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
+# Handlers run in a threadpool and each thread keeps its own SQLite connection (and page
+# cache). AnyIO's default allows 40 threads; a Pi Zero has one core and 512 MB.
+WORKER_THREADS = 4
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    anyio.to_thread.current_default_thread_limiter().total_tokens = WORKER_THREADS
+    yield
 
 
 def _utc_now() -> datetime:
@@ -208,7 +219,8 @@ def create_app(
     cache = TTLCache(float(web_cfg["cache_ttl"]), clock)
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
-    app = FastAPI(title=station_name, version=__version__, docs_url=None, redoc_url=None)
+    app = FastAPI(title=station_name, version=__version__, docs_url=None, redoc_url=None,
+                  lifespan=_lifespan)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.state.db = db
     app.state.config = config
